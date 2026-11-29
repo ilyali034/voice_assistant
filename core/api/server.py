@@ -1,5 +1,18 @@
-"""Environment-configured server entry point: ``python -m core.api.server``."""
+"""Backend entry point: ``python -m core.api.server``.
 
+Environment variables:
+ASSISTANT_API_KEY   required
+ASSISTANT_HOST      defaults to 127.0.0.1
+ASSISTANT_PORT      defaults to 8765
+ASSISTANT_VOICE     1 (default) — full engine with microphone and voice output; 0 — text-only
+ASSISTANT_MODE      hybrid | llm | actions (defaults to 'hybrid', or 'llm' if voice is disabled)
+ASSISTANT_MODEL     Ollama model; defaults to 'llama3.2'
+ASSISTANT_LANGUAGE  ru | en
+OLLAMA_BASE_URL, OLLAMA_TIMEOUT_S
+OLLAMA_KEEP_ALIVE   duration to keep the model in memory (defaults to 30m)
+"""
+
+import logging
 import os
 
 import uvicorn
@@ -8,29 +21,69 @@ from fastapi import FastAPI
 from ..main_engine.assistant_service import AssistantService
 from ..main_engine.llm.ollama_engine import OllamaResponseEngine
 from .app import create_app
+from .controller import DEFAULT_WAKE, AssistantController
+
+
+class TextEngine:
+
+    def __init__(self, cfg: dict) -> None:
+        self.llm_engine = OllamaResponseEngine(
+            model=cfg["model"],
+            base_url=os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
+            timeout=float(os.environ.get("OLLAMA_TIMEOUT_S", "120")),
+            lang=cfg["lang"],
+        )
+        self.service = AssistantService({"llm": self.llm_engine}, assistant_mode="llm")
+
+    def select_mode(self, mode: str) -> None:
+        self.service.select_mode(mode)
+
+    async def start(self) -> None:
+        return None
+
+    async def stop(self) -> None:
+        return None
+
+
+def _full_engine(cfg: dict):
+    from ..main_engine.engine import AssistentEngine  
+
+    return AssistentEngine(
+        lang=cfg["lang"],
+        assistant_mode=cfg["mode"],
+        llm_model=cfg["model"],
+        ollama_url=os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434"),
+        ollama_timeout=float(os.environ.get("OLLAMA_TIMEOUT_S", "120")),
+    )
 
 
 def create_server_app(api_key: str | None = None) -> FastAPI:
-    """Build a text-only backend using the configured local Ollama instance."""
     resolved_api_key = api_key or os.environ.get("ASSISTANT_API_KEY", "")
     if not resolved_api_key.strip():
         raise ValueError("Set ASSISTANT_API_KEY before starting the backend")
 
-    response_engine = OllamaResponseEngine(
-        model=os.environ.get("ASSISTANT_MODEL", "llama3.2"),
-        base_url=os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
-        timeout=float(os.environ.get("OLLAMA_TIMEOUT_S", "120")),
-        lang=os.environ.get("ASSISTANT_LANGUAGE", "ru"),
+    voice = os.environ.get("ASSISTANT_VOICE", "1") != "0"
+    lang = os.environ.get("ASSISTANT_LANGUAGE", "ru")
+    controller = AssistantController(
+        _full_engine if voice else TextEngine,
+        {
+            "mode": os.environ.get("ASSISTANT_MODE", "hybrid" if voice else "llm"),
+            "model": os.environ.get("ASSISTANT_MODEL", "llama3.2"),
+            "lang": lang,
+            "wake": os.environ.get("ASSISTANT_WAKE", DEFAULT_WAKE.get(lang, "ассистент")),
+        },
     )
-    service = AssistantService({"llm": response_engine})
-    return create_app(service, resolved_api_key)
+    return create_app(None, resolved_api_key, controller)
 
 
 def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+    os.environ.setdefault("OLLAMA_KEEP_ALIVE", "30m")
     api = create_server_app()
     host = os.environ.get("ASSISTANT_HOST", "127.0.0.1")
     port = int(os.environ.get("ASSISTANT_PORT", "8765"))
-    uvicorn.run(api, host=host, port=port)
+    uvicorn.run(api, host=host, port=port, timeout_graceful_shutdown=3)
 
 
 if __name__ == "__main__":

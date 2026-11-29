@@ -1,16 +1,13 @@
 
-import json
 import math
 import time
 from datetime import datetime
 from pathlib import Path
 
-import psutil
-from PyQt5.QtCore import QEvent, QLocale, QPointF, QRectF, QSettings, Qt, QTimer, QUrl
+from PyQt5.QtCore import QEvent, QLocale, QPointF, QRectF, QSettings, Qt, QTimer
 from PyQt5.QtGui import (
     QBrush, QColor, QFont, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient,
 )
-from PyQt5.QtNetwork import QNetworkAccessManager, QNetworkRequest
 from PyQt5.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
     QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QProgressBar,
@@ -354,20 +351,18 @@ class MainWindow(QMainWindow):
         self.history: list[tuple[str, str, str]] = []
         self.started = time.monotonic()
         self.n_msgs = 0
-        self.net = QNetworkAccessManager(self)
         self.camera = None
         self.viewfinder = None
         self._tr: list = []           
-        self._online = False
+        self._conn = "loading"
+        self._stats: dict | None = None
+        self._up: tuple[int, float] | None = None
         self._state = ("thinking", "st_loading")
         self._lat: float | None = None
         self._wx: dict | None = None
         self._city_name = ""
         self._wx_busy = False
         self._stick = True            
-        self._disk = None
-        self._disk_ts = 0.0
-        self._root_path = Path.home().anchor or "/"
 
         self._build()
         self.retranslate()
@@ -377,14 +372,19 @@ class MainWindow(QMainWindow):
         self.worker.message.connect(self.add_message)
         self.worker.error.connect(self.on_error)
         self.worker.latency.connect(self.on_latency)
-        self.worker.ready.connect(lambda: self.set_online(True))
-        self.worker.loading.connect(lambda: self.set_online(False))
+        self.worker.ready.connect(lambda: self.set_status("online"))
+        self.worker.loading.connect(lambda: self.set_status("loading"))
+        self.worker.offline.connect(lambda: self.set_status("offline"))
+        self.worker.stats.connect(self.on_stats)
+        self.worker.weather.connect(self.on_weather)
+        self.worker.weather_failed.connect(self.on_weather_failed)
+        self.worker.settings.connect(self.apply_remote_settings)
         self.worker.listening_changed.connect(self.b_mic.setChecked)
-        self.set_online(False)
+        self.set_status("loading")
         self.worker.start()
 
         self._ui_timers = []
-        for ms, fn in ((1000, self.tick), (3000, self.update_stats)):
+        for ms, fn in ((1000, self.tick),):
             t = QTimer(self)
             t.setInterval(ms)
             t.timeout.connect(fn)
@@ -395,7 +395,6 @@ class MainWindow(QMainWindow):
         wx_timer.timeout.connect(self.fetch_weather)
         wx_timer.start()
 
-        psutil.cpu_percent(None)  
         self.tick()
         self.update_stats()
         self.fetch_weather()
@@ -416,7 +415,7 @@ class MainWindow(QMainWindow):
             setter(tr(key))
         for tiles in (self.sys_tiles, self.w_tiles, self.up_tiles):
             tiles.retranslate()
-        self.set_online(self._online)
+        self.set_status(self._conn)
         self.on_state(*self._state)
         self._render_latency()
         self._render_weather()
@@ -493,7 +492,7 @@ class MainWindow(QMainWindow):
         left.setSpacing(14)
 
         r = tool_btn("⟳")
-        r.clicked.connect(self.update_stats)
+        r.clicked.connect(lambda: self.worker.submit("stats"))
         self._bind_tip(r, "refresh")
         card, b = self._card("system", r)
         row, self.cpu_t, self.cpu_b = self._bar("cpu_name")
@@ -620,14 +619,30 @@ class MainWindow(QMainWindow):
                 self.update_stats()
         super().changeEvent(e)
 
-    def set_online(self, ok: bool) -> None:
-        self._online = ok
-        self.badge.setText(tr("online" if ok else "loading"))
+    def set_status(self, status: str) -> None:
+        """online | loading (бэкенд грузит модели) | offline (нет связи)."""
+        self._conn = status
+        ok = status == "online"
+        self.badge.setText(tr(status))
         self.badge.setProperty("off", not ok)
         self.badge.style().unpolish(self.badge)
         self.badge.style().polish(self.badge)
         for w in (self.input, self.send_btn, self.b_mic):
             w.setEnabled(ok)
+
+    def apply_remote_settings(self, s: dict) -> None:
+        old_lang = self.cfg["lang"]
+        self.cfg.update({k: s[k] for k in ("mode", "model", "lang", "wake", "tts") if k in s})
+        for k, v in self.cfg.items():
+            self.qs.setValue(k, v)
+        self.b_tts.setChecked(self.cfg["tts"])
+        if self.cfg["lang"] != old_lang:
+            set_lang(self.cfg["lang"])
+            self.retranslate()
+            self._wx = None
+            self.fetch_weather()
+        else:
+            self.on_state(*self._state)
 
     def on_state(self, state: str, key: str) -> None:
         self._state = (state, key)
@@ -647,75 +662,49 @@ class MainWindow(QMainWindow):
 
     def tick(self) -> None:
         self.clock.setText(datetime.now().strftime("%H:%M:%S   |   %d.%m.%Y"))
-        s = int(time.monotonic() - self.started)
-        self.up_t.setText(f"{s // 3600:02}:{s // 60 % 60:02}:{s % 60:02}")
+        if self._up and self._conn != "offline":
+            s = self._up[0] + int(time.monotonic() - self._up[1])
+            self.up_t.setText(f"{s // 3600:02}:{s // 60 % 60:02}:{s % 60:02}")
+        else:
+            self.up_t.setText("--:--:--")
+
+    def on_stats(self, d: dict) -> None:
+        self._stats = d
+        self._up = (int(d.get("uptime_s", 0)), time.monotonic())
+        self.update_stats()
 
     def update_stats(self) -> None:
-        cpu = psutil.cpu_percent(None)
-        ram = psutil.virtual_memory()
-        now = time.monotonic()
-        if self._disk is None or now - self._disk_ts > 30:  
-            try:
-                self._disk = psutil.disk_usage(self._root_path)
-            except OSError:
-                pass
-            self._disk_ts = now
-        gb = 1024 ** 3
+        d = self._stats
+        if not d:
+            return
+        cpu, ram_pct = d["cpu_percent"], d["ram_percent"]
         unit = tr("gb")
         self.cpu_b.setValue(int(cpu)); self.cpu_t.setText(f"{cpu:.0f}%")
-        self.ram_b.setValue(int(ram.percent)); self.ram_t.setText(f"{ram.used / gb:.1f} {unit}")
+        self.ram_b.setValue(int(ram_pct)); self.ram_t.setText(f"{d['ram_used_gb']:.1f} {unit}")
         self.sys_tiles.set("cpu", f"{cpu:.0f}%")
-        self.sys_tiles.set("ram", f"{ram.percent:.0f}%")
-        if self._disk:
-            self.sys_tiles.set("disk", f"{self._disk.used // gb}/{self._disk.total // gb} {unit}")
-        load = int((cpu + ram.percent) / 2)
+        self.sys_tiles.set("ram", f"{ram_pct:.0f}%")
+        self.sys_tiles.set("disk", f"{d['disk_used_gb']}/{d['disk_total_gb']} {unit}")
+        load = int((cpu + ram_pct) / 2)
         self.load_b.setValue(load)
         level = "load_low" if load < 40 else "load_mid" if load < 75 else "load_high"
         self.load_t.setText(f"{tr(level)} · {load}%")
 
-    def _get_json(self, url: str, cb) -> None:
-        req = QNetworkRequest(QUrl(url))
-        if hasattr(req, "setTransferTimeout"):
-            req.setTransferTimeout(8000)
-        reply = self.net.get(req)
-
-        def done():
-            try:
-                if reply.error():
-                    raise RuntimeError(reply.errorString())
-                cb(json.loads(bytes(reply.readAll()).decode("utf-8")))
-            except Exception:  # noqa: BLE001
-                self._wx_busy = False
-                self.w_desc.setText(tr("wx_fail"))
-            finally:
-                reply.deleteLater()
-
-        reply.finished.connect(done)
-
     def fetch_weather(self) -> None:
+        """Погоду получает сетевой поток (Python-TLS); Qt-сеть не используется."""
         if self._wx_busy:
             return
         self._wx_busy = True
-        q = QUrl.toPercentEncoding(self.cfg["city"]).data().decode()
-        self._get_json(
-            f"https://geocoding-api.open-meteo.com/v1/search?count=1&language={get_lang()}&name={q}",
-            self._on_geo,
-        )
+        self.worker.submit("weather", self.cfg["city"], get_lang())
 
-    def _on_geo(self, data: dict) -> None:
-        p = data["results"][0]
-        self._city_name = p["name"]
-        self._get_json(
-            "https://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s&wind_speed_unit=ms"
-            "&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code"
-            % (p["latitude"], p["longitude"]),
-            self._on_weather,
-        )
-
-    def _on_weather(self, data: dict) -> None:
-        self._wx = data["current"]
+    def on_weather(self, d: dict) -> None:
         self._wx_busy = False
+        self._city_name = d["city"]
+        self._wx = d["current"]
         self._render_weather()
+
+    def on_weather_failed(self) -> None:
+        self._wx_busy = False
+        self.w_desc.setText(tr("wx_fail"))
 
     def _render_weather(self) -> None:
         w = self._wx

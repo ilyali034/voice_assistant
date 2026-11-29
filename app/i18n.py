@@ -1,4 +1,3 @@
-"""Переводы интерфейса: ru / en."""
 
 LANGS = {"ru": "Русский", "en": "English"}
 
@@ -13,6 +12,7 @@ STR = {
         "brand": "АССИСТЕНТ",
         "online": "Онлайн",
         "loading": "Загрузка",
+        "offline": "Нет связи",
         "settings": "Настройки",
         "refresh": "Обновить",
         "system": "Система",
@@ -79,6 +79,7 @@ STR = {
         "brand": "ASSISTANT",
         "online": "Online",
         "loading": "Loading",
+        "offline": "Offline",
         "settings": "Settings",
         "refresh": "Refresh",
         "system": "System",

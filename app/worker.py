@@ -1,38 +1,61 @@
 
-import asyncio
-import os
-import time
 
+import asyncio
+import json
+import os
+import threading
+
+import anyio  # noqa: F401
+import httpcore  # noqa: F401
+import httpx
 from PyQt5.QtCore import QThread, pyqtSignal
+
+STATE_KEYS = {
+    "idle": "st_idle", "wake": "st_wake", "command": "st_cmd",
+    "think": "st_think", "speak": "st_speak", "loading": "st_loading",
+}
+ERR_KEYS = {"answer": "err_answer", "voice": "err_voice", "tts": "err_tts", "stopped": "err_stopped"}
+SYNC_KEYS = ("mode", "model", "lang", "wake", "tts")
 
 
 class Worker(QThread):
-    state = pyqtSignal(str, str)      
-    message = pyqtSignal(str, str)    
-    error = pyqtSignal(str, str)     
+    state = pyqtSignal(str, str)         
+    message = pyqtSignal(str, str)       
+    error = pyqtSignal(str, str)         
     latency = pyqtSignal(float)
-    ready = pyqtSignal()
-    loading = pyqtSignal()           
+    ready = pyqtSignal()                 
+    loading = pyqtSignal()               
+    offline = pyqtSignal()               
     listening_changed = pyqtSignal(bool)
+    stats = pyqtSignal(dict)
+    settings = pyqtSignal(dict)
+    weather = pyqtSignal(dict)          # {'city': str, 'current': dict}
+    weather_failed = pyqtSignal()
 
     def __init__(self, cfg: dict) -> None:
         super().__init__()
         self.cfg = dict(cfg)
+        self.url = (os.environ.get("ASSISTANT_API_URL") or "http://127.0.0.1:8765").rstrip("/")
+        self.key = os.environ.get("ASSISTANT_API_KEY", "")
         self._loop: asyncio.AbstractEventLoop | None = None
         self._queue: asyncio.Queue | None = None
-        self._lock: asyncio.Lock | None = None
-        self._listen_task: asyncio.Task | None = None
+        self._client: httpx.AsyncClient | None = None
+        self._ext: httpx.AsyncClient | None = None   
+        self._lock = threading.Lock()
+        self._pending: list[tuple] = []
         self._tasks: set[asyncio.Task] = set()
-        self._engine_lang: str | None = None
-        self.engine = None
+        self._connected = False
 
     def submit(self, *cmd) -> None:
-        loop, queue = self._loop, self._queue
-        if loop and queue:
-            try:
-                loop.call_soon_threadsafe(queue.put_nowait, cmd)
-            except RuntimeError:  
-                pass
+        with self._lock:
+            loop, queue = self._loop, self._queue
+            if not (loop and queue):     
+                self._pending.append(cmd)
+                return
+        try:
+            loop.call_soon_threadsafe(queue.put_nowait, cmd)
+        except RuntimeError:  
+            pass
 
     def run(self) -> None:
         self._loop = asyncio.new_event_loop()
@@ -42,180 +65,168 @@ class Worker(QThread):
         except Exception as exc:  # noqa: BLE001
             self.error.emit("err_stopped", str(exc))
         finally:
-            self._shutdown_loop()
-
-    def _shutdown_loop(self) -> None:
-        loop = self._loop
-        try:
-            pending = [t for t in asyncio.all_tasks(loop) if not t.done()]
-            for t in pending:
-                t.cancel()
-            if pending:
-                loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
-        finally:
-            loop.close()
+            self._loop.close()
             self._loop = None
 
-    def _spawn(self, coro) -> None:
-        task = asyncio.create_task(coro)
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
-
-    async def _load_engine(self) -> None:
-        self.state.emit("idle", "st_idle")
-        self._engine_lang = self.cfg.get("lang")
-        self.engine = None
-
-    async def _process(self, request: str) -> None:
-        request = request.strip()
-        if not request:
-            return
-        self.message.emit("user", request)
-        self.state.emit("thinking", "st_think")
-        started = time.perf_counter()
-        try:
-            import httpx
-
-            url = self.cfg.get("api_url", "http://127.0.0.1:8765")
-            key = self.cfg.get("api_key") or os.environ.get("ASSISTANT_API_KEY") or "dev-key"
-            async with httpx.AsyncClient(timeout=30) as client:
-                r = await client.post(
-                    f"{url.rstrip('/')}/v1/requests",
-                    json={"request": request},
-                    headers={"Authorization": f"Bearer {key}"},
-                )
-                r.raise_for_status()
-                response = r.json().get("response", "")
-        except Exception as exc:  # noqa: BLE001
-            self.error.emit("err_answer", str(exc))
-            self._back_to_idle()
-            return
-        self.latency.emit(time.perf_counter() - started)
-        self.message.emit("assistant", response)
-        self._back_to_idle()
-
-    def _back_to_idle(self) -> None:
-        self.state.emit("idle", "st_idle")
-
     async def _main(self) -> None:
-        self._queue = asyncio.Queue()
-        self._lock = asyncio.Lock()
-        await self._load_engine()
-        self.ready.emit()
-        try:
-            while True:
-                cmd = await self._queue.get()
-                kind = cmd[0]
-                if kind == "stop":
-                    break
-                if kind == "text":
-                    self._spawn(self._process(cmd[1]))
-                elif kind == "listen":
-                    self._set_listening(cmd[1])
-                elif kind == "cfg":
-                    await self._apply_cfg(cmd[1])
-        finally:
-            self._set_listening(False)
-            if self.engine is not None:
-                await self.engine.stop()
+        queue = asyncio.Queue()
+        with self._lock:
+            for cmd in self._pending:
+                queue.put_nowait(cmd)
+            self._pending.clear()
+            self._queue = queue
+        if not self.key:
+            self.error.emit("err_generic", "ASSISTANT_API_KEY is not set")
+        async with httpx.AsyncClient(
+            base_url=self.url,
+            headers={"Authorization": f"Bearer {self.key}"} if self.key else {},  
+            timeout=httpx.Timeout(10.0, read=300.0),
+        ) as client, httpx.AsyncClient(timeout=8.0) as ext:
+            self._client, self._ext = client, ext
+            background = [asyncio.create_task(self._events_loop()), asyncio.create_task(self._stats_loop())]
+            try:
+                while True:
+                    cmd = await self._queue.get()
+                    if cmd[0] == "stop":
+                        break
+                    task = asyncio.create_task(self._command(cmd))
+                    self._tasks.add(task)
+                    task.add_done_callback(self._tasks.discard)
+            finally:
+                everything = background + list(self._tasks)
+                for task in everything:
+                    task.cancel()
+                await asyncio.gather(*everything, return_exceptions=True)
 
-    async def _apply_cfg(self, new: dict) -> None:
-        old = dict(self.cfg)
-        self.cfg.update(new)
-        if self.cfg["lang"] != self._engine_lang:
-            await self._reload_engine()
-            return
+    async def _command(self, cmd: tuple) -> None:
+        kind = cmd[0]
         try:
-            if self.cfg["mode"] != old.get("mode"):
-                self.engine.select_mode(self.cfg["mode"])
-            if self.cfg["model"] != old.get("model") and hasattr(self.engine.llm_engine, "model"):
-                self.engine.llm_engine.model = self.cfg["model"]
-        except Exception as exc:  # noqa: BLE001
-            self.error.emit("err_generic", str(exc))
-
-    async def _reload_engine(self) -> None:
-        self.loading.emit()
-        self._set_listening(False)
-        try:
-            await self.engine.stop()
-        except Exception as exc:  # noqa: BLE001
-            self.error.emit("err_generic", str(exc))
-        try:
-            await self._load_engine()
-        except Exception as exc:  # noqa: BLE001
-            self.error.emit("err_stopped", str(exc))
-            raise
-        self.ready.emit()
-
-    def _set_listening(self, on: bool) -> None:
-        self.listening_changed.emit(on)
-        return
-
-    async def _voice_loop(self) -> None:
-        try:
-            while True:
-                self.state.emit("listening", "st_wake")
-                if not await self.engine.wake_up.recognize_wake_up_word(self.cfg["wake"]):
-                    break
-                self.state.emit("listening", "st_cmd")
-                request = await self.engine.voice_r.start_recognize()
-                if request:
-                    await self._process(request)
+            if kind == "text":
+                r = await self._client.post("/v1/requests", json={"request": cmd[1]})
+                r.raise_for_status()     
+            elif kind == "listen":
+                r = await self._client.post("/v1/voice/listen", json={"enabled": cmd[1]})
+                r.raise_for_status()
+            elif kind == "cfg":
+                patch = {k: v for k, v in cmd[1].items() if k in SYNC_KEYS}
+                r = await self._client.put("/v1/settings", json=patch)
+                r.raise_for_status()
+            elif kind == "stats":
+                await self._fetch_stats()
+            elif kind == "weather":
+                await self._fetch_weather(cmd[1], cmd[2])
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
-            self.error.emit("err_voice", str(exc))
-        finally:
-            if self._listen_task is asyncio.current_task():
-                self._listen_task = None
+            if kind == "listen":
                 self.listening_changed.emit(False)
-                self.state.emit("idle", "st_idle")
+            key = {"text": "err_answer", "listen": "err_voice"}.get(kind, "err_generic")
+            self.error.emit(key, self._explain(exc))
 
-    async def _process(self, request: str) -> None:
-        request = request.strip()
-        if not request:
-            return
-        self.message.emit("user", request)
-        async with self._lock:  
-            self.state.emit("thinking", "st_think")
-            started = time.perf_counter()
+    @staticmethod
+    def _explain(exc: Exception) -> str:
+        if isinstance(exc, httpx.HTTPStatusError):
             try:
-                import httpx
+                detail = exc.response.json().get("detail")
+                if isinstance(detail, str):
+                    return detail
+                if isinstance(detail, list) and detail and isinstance(detail[0], dict):
+                    return str(detail[0].get("msg", ""))[:200]
+            except ValueError:
+                pass
+            return f"HTTP {exc.response.status_code}"
+        if isinstance(exc, httpx.ConnectError):
+            return "backend unreachable"
+        return str(exc) or exc.__class__.__name__
 
-                url = self.cfg.get("api_url", "http://127.0.0.1:8765")
-                key = self.cfg.get("api_key") or os.environ.get("ASSISTANT_API_KEY") or "dev-key"
-                async with httpx.AsyncClient(timeout=30) as client:
-                    r = await client.post(
-                        f"{url.rstrip('/')}/v1/requests",
-                        json={"request": request},
-                        headers={"Authorization": f"Bearer {key}"},
-                    )
+    async def _events_loop(self) -> None:
+        delay = 1.0
+        while True:
+            try:
+                async with self._client.stream(
+                    "GET", "/v1/events", timeout=httpx.Timeout(10.0, read=45.0) 
+                ) as r:
                     r.raise_for_status()
-                    response = r.json().get("response", "")
-            except Exception as exc:  # noqa: BLE001
-                self.error.emit("err_answer", str(exc))
-                self._back_to_idle()
-                return
-            self.latency.emit(time.perf_counter() - started)
-            self.message.emit("assistant", response)
-            self._spawn(self._save(request, response))  
-            if self.cfg.get("tts", True) and response:
-                self.state.emit("speaking", "st_speak")
-                try:
-                    await self.engine.voice_tts.say(response)
-                except Exception as exc:  # noqa: BLE001
-                    self.error.emit("err_tts", str(exc))
-            self._back_to_idle()
+                    event, data = None, []
+                    async for line in r.aiter_lines():
+                        if line == "":
+                            if event and data:
+                                delay = 1.0
+                                self._dispatch(event, json.loads("\n".join(data)))
+                            event, data = None, []
+                        elif line.startswith("event:"):
+                            event = line[6:].strip()
+                        elif line.startswith("data:"):
+                            data.append(line[5:].lstrip())
+            except asyncio.CancelledError:
+                raise
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code == 401:
+                    self.error.emit("err_generic", "Invalid API key (ASSISTANT_API_KEY)")
+                    delay = 10.0
+            except Exception:  # noqa: BLE001 
+                pass
+            self._connected = False
+            self.offline.emit()
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 5.0)
 
-    async def _save(self, request: str, response: str) -> None:
+    def _dispatch(self, event: str, d: dict) -> None:
+        if event == "status":
+            self._connected = True
+            self.settings.emit(d["settings"])
+            self.state.emit(d["state"], STATE_KEYS.get(d["detail"], "st_idle"))
+            self.listening_changed.emit(d["listening"])
+            (self.ready if d["ready"] else self.loading).emit()
+        elif event == "state":
+            self.state.emit(d["state"], STATE_KEYS.get(d["detail"], "st_idle"))
+        elif event == "ready":
+            (self.ready if d["ready"] else self.loading).emit()
+        elif event == "message":
+            self.message.emit(d["role"], d["text"])
+        elif event == "latency":
+            self.latency.emit(float(d["seconds"]))
+        elif event == "listening":
+            self.listening_changed.emit(bool(d["enabled"]))
+        elif event == "settings":
+            self.settings.emit(d)
+        elif event == "error":
+            self.error.emit(ERR_KEYS.get(d["code"], "err_generic"), d["message"])
+
+    async def _fetch_weather(self, city: str, lang: str) -> None:
         try:
-            await self.engine.db.save_chat_message(text=request, role="user")
-            await self.engine.db.save_chat_message(text=response, role="assistant")
+            g = await self._ext.get(
+                "https://geocoding-api.open-meteo.com/v1/search",
+                params={"count": 1, "language": lang, "name": city},
+            )
+            g.raise_for_status()
+            place = g.json()["results"][0]
+            w = await self._ext.get(
+                "https://api.open-meteo.com/v1/forecast",
+                params={
+                    "latitude": place["latitude"], "longitude": place["longitude"],
+                    "wind_speed_unit": "ms",
+                    "current": "temperature_2m,apparent_temperature,relative_humidity_2m,"
+                               "wind_speed_10m,weather_code",
+                },
+            )
+            w.raise_for_status()
+            self.weather.emit({"city": place["name"], "current": w.json()["current"]})
         except Exception:  # noqa: BLE001
-            pass
+            self.weather_failed.emit()
 
-    def _back_to_idle(self) -> None:
-        if self._listen_task:
-            self.state.emit("listening", "st_wake")
-        else:
-            self.state.emit("idle", "st_idle")
+    async def _fetch_stats(self) -> None:
+        r = await self._client.get("/v1/stats", timeout=5.0)
+        r.raise_for_status()
+        self.stats.emit(r.json())
+
+    async def _stats_loop(self) -> None:
+        while True:
+            if self._connected:
+                try:
+                    await self._fetch_stats()
+                except asyncio.CancelledError:
+                    raise
+                except Exception:  # noqa: BLE001
+                    pass
+            await asyncio.sleep(3)
