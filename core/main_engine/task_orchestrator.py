@@ -116,6 +116,8 @@ class HostTaskOrchestrator:
                 raise TaskOrchestrationError(f"Could not reach Host Agent: {exc}") from exc
             except (ValueError, KeyError, TypeError) as exc:
                 raise TaskOrchestrationError(f"Invalid planning response: {exc}") from exc
+            except RuntimeError as exc:
+                raise TaskOrchestrationError(f"LLM planning failed: {exc}") from exc
 
     async def get_task(self, task_id: str) -> dict[str, Any]:
         async with httpx.AsyncClient(timeout=self.timeout) as client:
