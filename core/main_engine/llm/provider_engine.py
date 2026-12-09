@@ -56,7 +56,7 @@ class OpenAICompatibleResponseEngine:
             raise ValueError("Credentials must not be embedded in the provider URL")
         if parsed.query or parsed.fragment:
             raise ValueError("Provider base URL must not contain a query or fragment")
-        if not value.endswith("/v1"):
+        if parsed.path in {"", "/"}:
             value += "/v1"
         return value
 
