@@ -27,7 +27,7 @@ services:
       ASSISTANT_MODEL: ${ASSISTANT_MODEL:-llama3.2}
       ASSISTANT_LLM_PROVIDER: ${ASSISTANT_LLM_PROVIDER:-ollama}
     entrypoint: ["/bin/sh", "-c"]
-    command: ["if [ "$$ASSISTANT_LLM_PROVIDER" = "ollama" ]; then ollama pull "$$ASSISTANT_MODEL"; else echo "Skipping Ollama model download for cloud provider"; fi"]
+    command: ['if [ "$$ASSISTANT_LLM_PROVIDER" = "ollama" ]; then ollama pull "$$ASSISTANT_MODEL"; else echo "Skipping Ollama model download for cloud provider"; fi']
     restart: "no"
 
   assistant-api:
