@@ -290,7 +290,8 @@ class SettingsDialog(QDialog):
         self.provider = QComboBox()
         for provider_id, provider_label in (
             ("ollama", "Ollama (local)"),
-            ("openai", "OpenAI"),\n            ("anthropic", "Anthropic"),
+            ("openai", "OpenAI"),
+            ("anthropic", "Anthropic"),
             ("openrouter", "OpenRouter"),
             ("deepseek", "DeepSeek"),
             ("groq", "Groq"),
