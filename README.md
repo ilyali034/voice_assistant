@@ -1,285 +1,357 @@
+<div align="center">
+
 # Voice Assistant
 
-A local voice assistant with a desktop UI. It is split into two independent
-processes that talk only over HTTP:
+**A local-first voice assistant powered by Ollama, with a Python desktop client and FastAPI backend.**
 
-```
-┌──────────────────────┐   HTTP + SSE    ┌───────────────────────────────┐
-│  UI  (python -m app) │ ◄─────────────► │  Backend (python -m core.api  │
-│  PyQt5 client        │  Bearer API key │  .server)                     │
-│  no engine, no audio │                 │  AssistantController          │
-└──────────────────────┘                 │   ├─ AssistentEngine          │
-                                         │   │   ├─ Vosk + wake word     │
-                                         │   │   ├─ TTS                  │
-                                         │   │   ├─ ActionEngine         │
-                                         │   │   └─ Ollama (LLM)         │
-                                         │   └─ SQLite chat history      │
-                                         └───────────────────────────────┘
-```
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![Ollama](https://img.shields.io/badge/LLM-Ollama-black?logo=ollama&logoColor=white)](https://ollama.com/)
+[![Docker](https://img.shields.io/badge/Deploy-Docker%20Compose-2496ED?logo=docker&logoColor=white)](https://docs.docker.com/compose/)
 
-* **Backend** owns everything stateful: the engine, microphone, speech output,
-  Ollama, the database and the settings. It exposes an authenticated HTTP API.
-* **UI** is a thin client. It sends commands as requests and renders state
-  from a Server-Sent Events stream. It never imports the engine.
+</div>
 
-The microphone and speakers used for voice are those of the **machine running
-the backend**. Audio is not streamed over the network.
+---
 
-## Quick start (Windows)
+## Overview
 
-Install the dependencies once, from the project root:
+Voice Assistant is a self-hostable assistant built around a local language model. The project separates the user interface from the backend so that the API and model runtime can run independently from the desktop client.
 
-```powershell
-.\voice_venv\Scripts\python.exe -m pip install -r requirements.txt
-```
+### What works today
 
-Start Ollama with the `llama3.2` model available, then run both processes.
-
-Backend (first terminal):
-
-```powershell
-$env:ASSISTANT_API_KEY = "choose-a-long-random-key"
-.\voice_venv\Scripts\python.exe -m core.api.server
-```
-
-UI (second terminal, same key):
-
-```powershell
-$env:ASSISTANT_API_KEY = "choose-a-long-random-key"
-.\voice_venv\Scripts\python.exe -m app
-```
-
-For local work you can let the UI start the backend itself with a random key
-and stop it on exit:
-
-```powershell
-.\voice_venv\Scripts\python.exe -m app --spawn-backend
-```
-
-The backend answers immediately and loads the models in the background. The UI
-badge shows **Loading** until the engine is ready, then **Online**. If the
-backend is unreachable it shows **Offline**, disables input and reconnects
-automatically (1 s → 5 s backoff).
-
-If the UI crashes, run it from a terminal and check `gui.log` in the project
-root: unhandled exceptions are written there instead of aborting the process.
-
-## Backend
-
-### Configuration
-
-All settings come from environment variables.
-
-| Variable | Default | Meaning |
+| Capability | Implementation | Notes |
 |---|---|---|
-| `ASSISTANT_API_KEY` | – (required) | Bearer key for every `/v1/*` endpoint |
-| `ASSISTANT_HOST` | `127.0.0.1` | Listen address |
-| `ASSISTANT_PORT` | `8765` | Listen port |
-| `ASSISTANT_VOICE` | `1` | `1` full engine with microphone and TTS; `0` text only |
-| `ASSISTANT_MODE` | `hybrid` (`llm` without voice) | `hybrid`, `llm` or `actions` |
-| `ASSISTANT_MODEL` | `llama3.2` | Ollama model |
-| `ASSISTANT_LANGUAGE` | `ru` | `ru` or `en`: speech, prompts, default wake word |
-| `ASSISTANT_WAKE` | per language | Wake word |
-| `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama address |
-| `OLLAMA_TIMEOUT_S` | `120` | Ollama request timeout |
+| Local LLM conversations | Ollama | Model is configurable |
+| HTTP API | FastAPI | Bearer-token authentication |
+| Live backend events | Server-Sent Events | Status, messages, state and errors |
+| Desktop interface | PyQt client | Connects to the backend over HTTP |
+| Speech recognition | Vosk | Full voice mode on the host |
+| Speech synthesis | pyttsx3 | Uses voices installed on the host OS |
+| Application launching | ActionEngine | Explicit application allowlist |
+| Website and web search | ActionEngine | Opens results in the host browser |
+| Process management | psutil | Only configured processes; confirmation can be enabled |
+| Safe shell commands | ActionEngine | Exact allowlist; no arbitrary shell execution |
+| Conversation history | SQLite | Used by the full local engine |
 
-`ASSISTANT_MODE`, `ASSISTANT_MODEL`, `ASSISTANT_LANGUAGE` and `ASSISTANT_WAKE`
-are only initial values. They can be changed at runtime through
-`PUT /v1/settings`; the backend is the single source of truth, and the UI
-adopts its settings on every connect.
+> **Execution boundary:** the Docker deployment described below is a headless, text-only backend. It can chat through Ollama and expose the API, but a container cannot directly control Windows applications, the host microphone or the host speakers. For desktop actions and voice on Windows, run the full backend natively and keep Ollama in Docker (instructions below). This separation is intentional; it avoids pretending that a Linux container can operate the Windows desktop.
 
-Modes:
+## Architecture
 
-* `hybrid` – known desktop commands go to the local `ActionEngine`, everything
-  else to Ollama.
-* `llm` – Ollama only.
-* `actions` – offline actions only.
+### Docker deployment
 
-### Text-only backend
+```text
+                  Docker Compose
+┌──────────────────────────────────────────────────────────┐
+│                                                          │
+│   ┌─────────────────────┐       ┌─────────────────────┐  │
+│   │   assistant-api     │ HTTP  │       ollama        │  │
+│   │   FastAPI           │──────▶│   Local LLM runtime │  │
+│   │   Text-only mode    │       │   Persistent models │  │
+│   └──────────┬──────────┘       └─────────────────────┘  │
+│              │                                           │
+│              ▼                                           │
+│        Authenticated API                                 │
+└──────────────┬───────────────────────────────────────────┘
+               │ HTTP + SSE
+               ▼
+       Desktop client / API client
+       (runs on the host)
+```
 
-With `ASSISTANT_VOICE=0` the backend does not load Vosk, TTS, the
-`ActionEngine` or the database, only the LLM. Install just the server
-dependencies from `requirements-server.txt`. Voice endpoints then answer
-`409`. This is the setup for a headless server.
+### Full desktop mode
 
-### HTTP API
+```text
+┌───────────────────────────── Host OS ────────────────────────────┐
+│                                                                  │
+│  PyQt desktop UI ──HTTP/SSE──▶ FastAPI + AssistantController     │
+│                                      │                           │
+│                                      ├── Vosk microphone input   │
+│                                      ├── pyttsx3 speech output   │
+│                                      ├── ActionEngine            │
+│                                      │    ├── allowlisted apps   │
+│                                      │    ├── allowlisted tasks  │
+│                                      │    └── browser actions    │
+│                                      └── Ollama client ──────────┼──┐
+└──────────────────────────────────────────────────────────────────┘  │
+                                                                       ▼
+                                                        Ollama container
+```
 
-Every endpoint except `/health` requires `Authorization: Bearer <key>`.
-Interactive docs are served at `/docs`.
+## Quick start — Docker
 
-| Method | Path | Description |
-|---|---|---|
-| GET | `/health` | `{"status": "ok", "ready": bool}`. No auth |
-| GET | `/v1/status` | State snapshot: `ready`, `state`, `detail`, `listening`, `voice`, `settings`, `uptime_s`, `requests` |
-| GET | `/v1/events` | Server-Sent Events stream (see below) |
-| GET | `/v1/stats` | Backend host: `cpu_percent`, `ram_percent`, `ram_used_gb`, `disk_used_gb`, `disk_total_gb`, `uptime_s`, `requests` |
-| PUT | `/v1/settings` | Partial update: `mode`, `model`, `lang`, `wake`, `tts` |
-| POST | `/v1/voice/listen` | `{"enabled": true}` starts or stops wake-word listening |
-| POST | `/v1/requests` | `{"request": "text"}` → `{"response": "text"}`, max 1800 characters |
-| GET | `/v1/history?limit=50` | Last chat messages from the database |
+### Requirements
 
-Status codes: `401` bad key, `422` invalid settings, `503` engine still
-loading, `409` voice unavailable, `502` engine failure.
+- Docker Engine or Docker Desktop with the Compose plugin.
+- 8 GB RAM minimum for a small quantized model; more is recommended.
+- Disk space for the selected Ollama model.
+- Internet access for the initial image and model download.
 
-Changing `lang` rebuilds the engine (TTS voice and LLM prompt depend on it),
-so the backend reports not-ready for a few seconds. Changing `mode` may start
-Ollama and can also take a moment.
-
-`POST /v1/requests` returns the answer immediately; if `tts` is enabled it is
-spoken in the background.
-
-### Events
-
-`GET /v1/events` sends a `status` snapshot first and then incremental events.
-A comment ping is sent every 15 s.
-
-| Event | Payload |
-|---|---|
-| `status` | Same as `GET /v1/status` |
-| `state` | `state`: `idle`, `listening`, `thinking`, `speaking`; `detail`: `idle`, `wake`, `command`, `think`, `speak`, `loading` |
-| `ready` | `ready`: bool |
-| `message` | `role`: `user` or `assistant`, `text` |
-| `latency` | `seconds` of the last answer |
-| `listening` | `enabled`: bool |
-| `settings` | Current settings |
-| `error` | `code`: `answer`, `voice`, `tts`, `stopped`, `generic`; `message` |
-
-Example:
+### 1. Get the project
 
 ```bash
-curl -N -H "Authorization: Bearer $ASSISTANT_API_KEY" http://127.0.0.1:8765/v1/events
+git clone https://github.com/ilyali034/voice_assistant.git
+cd voice_assistant
 ```
 
-Any client can use this API; the PyQt UI is just one of them.
+### 2. Configure environment
 
-### Security
+```bash
+cp .env.example .env
+```
 
-* The server listens on `127.0.0.1` by default.
-* The key travels in a header, so for remote access set `ASSISTANT_HOST=0.0.0.0`
-  and put the API behind an HTTPS reverse proxy. Never expose plain HTTP to the
-  internet.
-* The backend is single-user: all clients share one engine and receive the same
-  events.
+Generate a strong API key:
 
-## UI
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Put the generated value into `.env` as `ASSISTANT_API_KEY`. Never commit the real `.env` file.
+
+Choose a model by changing `ASSISTANT_MODEL` in `.env`. The default is `llama3.2`.
+
+### 3. Build and start
+
+```bash
+docker compose up -d --build
+```
+
+Compose starts Ollama, waits for it to become healthy, downloads the configured model, and then starts the API.
+
+Check service status and logs:
+
+```bash
+docker compose ps
+docker compose logs -f assistant-api
+```
+
+### 4. Verify the API
+
+Health endpoint (no authentication):
+
+```bash
+curl http://127.0.0.1:8765/health
+```
+
+Send a chat request:
+
+```bash
+curl http://127.0.0.1:8765/v1/requests \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"request":"Привет! Представься и расскажи, что ты умеешь."}'
+```
+
+Interactive API documentation:
+
+- [http://127.0.0.1:8765/docs](http://127.0.0.1:8765/docs)
+- [http://127.0.0.1:8765/health](http://127.0.0.1:8765/health)
+
+### 5. Stop or update
+
+```bash
+docker compose down
+```
+
+To stop containers and preserve downloaded models and application data, do **not** add `-v`. To remove persistent volumes as well:
+
+```bash
+docker compose down -v
+```
+
+Update after pulling changes:
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+## Connect the desktop UI
+
+The desktop UI is a native PyQt application. It can connect to the Docker API from the host machine.
+
+Install the UI dependencies in a virtual environment:
 
 ```powershell
-.\voice_venv\Scripts\python.exe -m app [--url URL] [--spawn-backend]
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r app/requirements.txt
 ```
 
-| Setting | Meaning |
-|---|---|
-| `ASSISTANT_API_URL` / `--url` | Backend address, default `http://127.0.0.1:8765` |
-| `ASSISTANT_API_KEY` | Backend key (must match) |
-| `--spawn-backend` | Start `core.api.server` as a subprocess with a random key |
-
-The window shows backend system stats, weather (Open-Meteo, city set in the
-settings), the camera preview (local, not sent anywhere), an animated state
-orb, microphone and speech toggles, and the chat with clear and export. The
-interface language is Russian or English and follows the backend language.
-
-Layout of the UI package:
-
-| File | Role |
-|---|---|
-| `app/__main__.py` | Entry point, crash logging, optional backend spawn |
-| `app/window.py` | Main window and widgets |
-| `app/worker.py` | Network thread: HTTP commands, SSE reader, stats polling |
-| `app/i18n.py` | Russian and English strings |
-
-## Running without the backend
-
-The console runner still works as before and needs no API or UI:
+Set the same API key that is stored in `.env`:
 
 ```powershell
-.\voice_venv\Scripts\python.exe -m core
+$env:ASSISTANT_API_KEY = "YOUR_API_KEY"
+$env:ASSISTANT_API_URL = "http://127.0.0.1:8765"
+python -m app
 ```
 
-The bundled Vosk Russian model is used for microphone input. Speech output uses
-an installed Windows voice matching `--lang` (for Russian, Microsoft Irina is
-used when available). Connect a microphone and speakers/headphones before
-launching. Use `--mode llm` for LLM-only mode or `--mode actions` for offline
-actions only. Press Esc during spoken output to interrupt the answer; press
-Ctrl+C to exit. Use `-m core --help` for all options.
+In this Docker configuration, the UI can use text chat and backend status. Voice controls are unavailable because the container runs with `ASSISTANT_VOICE=0`.
 
-## Programmatic use
+## Full voice and desktop-action mode on Windows
 
-`AssistantService` in `core/main_engine/assistant_service.py` handles only
-text and selects the configured response engine. It never touches the
-microphone, TTS or the database.
+If the assistant must open Windows applications, listen to the Windows microphone or speak through Windows audio devices, run the full backend on Windows. Ollama can remain containerized.
 
-`AssistantController` in `core/api/controller.py` wraps an engine and adds
-state, the event bus, the voice loop and runtime settings. It has no HTTP or Qt
-dependency. `create_app(service, api_key, controller=None)` in
-`core/api/app.py` builds the API:
+1. Start Docker services so that the Ollama container is running:
 
-* with a `controller` you get the full API above;
-* with only a `service` you get the minimal text backend: `GET /health` and
-  `POST /v1/requests`.
+   ```powershell
+   docker compose up -d ollama
+   ```
 
-`RemoteResponseEngine` in `core/main_engine/remote_client.py` implements the
-LLM interface over `POST /v1/requests`. Pass it to `AssistentEngine` through
-`llm_engine` to keep the microphone, TTS and `ActionEngine` on a laptop while
-the LLM runs on another machine. The client allows plain HTTP only for
-localhost.
+   If the model has not been downloaded yet, run:
 
-## Project layout
+   ```powershell
+   docker compose run --rm ollama-init
+   ```
 
+2. Stop the Docker API to free the default API port:
+
+   ```powershell
+   docker compose stop assistant-api
+   ```
+
+3. In a Windows virtual environment, install the full project dependencies:
+
+   ```powershell
+   python -m pip install -r requirements.txt
+   ```
+
+4. Start the native backend:
+
+   ```powershell
+   $env:ASSISTANT_API_KEY = "YOUR_API_KEY"
+   $env:ASSISTANT_HOST = "127.0.0.1"
+   $env:ASSISTANT_PORT = "8765"
+   $env:ASSISTANT_VOICE = "1"
+   $env:ASSISTANT_MODE = "hybrid"
+   $env:ASSISTANT_MODEL = "llama3.2"
+   $env:OLLAMA_BASE_URL = "http://127.0.0.1:11434"
+   python -m core.api.server
+   ```
+
+5. In another terminal, launch the desktop client with the same API key:
+
+   ```powershell
+   $env:ASSISTANT_API_KEY = "YOUR_API_KEY"
+   $env:ASSISTANT_API_URL = "http://127.0.0.1:8765"
+   python -m app
+   ```
+
+The native backend owns the microphone, speaker, Windows process table and application launcher. The Ollama model stays in its Docker volume.
+
+## Available desktop actions
+
+The current ActionEngine uses explicit command patterns and configuration allowlists. It is not an unrestricted computer-use agent.
+
+Examples of supported requests (depending on the configured aliases and host OS):
+
+- "Открой браузер."
+- "Открой приложение Telegram."
+- "Открой сайт github.com."
+- "Найди в интернете документацию FastAPI."
+- "Закрой процесс Telegram."
+- "Выполни команду python --version."
+
+### Safety model
+
+- Applications must be present in `core/cfgs/assistant/apps.yaml`.
+- Processes must be present in `core/cfgs/assistant/processes.yaml`.
+- Shell commands must exactly match an entry in `shell.safe_prefixes`.
+- Shell command chaining, redirection and configured dangerous patterns are rejected.
+- Process-close confirmation can be enabled with `shell.confirm_process_close: true`.
+- Do not expose the API directly to the public internet. Use HTTPS and a properly configured reverse proxy for remote access.
+
+To add a trusted application or process, edit the corresponding YAML file or add an override under `core/cfgs/assistant.d/`.
+
+## Configuration
+
+| Variable | Default | Description |
+|---|---|---|
+| `ASSISTANT_API_KEY` | Required | Bearer token for protected API routes |
+| `ASSISTANT_HOST` | `127.0.0.1` | Backend bind address |
+| `ASSISTANT_PORT` | `8765` | Backend port |
+| `ASSISTANT_VOICE` | `1` | `1` full host voice engine; `0` headless text mode |
+| `ASSISTANT_MODE` | `hybrid` | `hybrid`, `llm` or `actions` (full engine) |
+| `ASSISTANT_MODEL` | `llama3.2` | Ollama model name |
+| `ASSISTANT_LANGUAGE` | `ru` | Assistant language: `ru` or `en` |
+| `ASSISTANT_WAKE` | Language default | Wake word |
+| `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama API URL |
+| `OLLAMA_TIMEOUT_S` | `120` | Model request timeout |
+| `ASSISTANT_API_URL` | `http://127.0.0.1:8765` | Desktop client's backend URL |
+
+Docker Compose reads deployment variables from `.env`. The Compose API service is intentionally configured with `ASSISTANT_VOICE=0` and `ASSISTANT_MODE=llm`.
+
+## HTTP API
+
+All `/v1/*` routes require `Authorization: Bearer <key>`. `/health` is public.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/health` | Liveness and readiness |
+| `GET` | `/v1/status` | Assistant state and settings |
+| `GET` | `/v1/events` | Server-Sent Events stream |
+| `GET` | `/v1/stats` | Backend host resource statistics |
+| `PUT` | `/v1/settings` | Update runtime settings |
+| `POST` | `/v1/requests` | Send a text request |
+| `GET` | `/v1/history` | Recent conversation history |
+| `POST` | `/v1/voice/listen` | Start or stop wake-word listening (full mode only) |
+
+The API returns `401` for invalid credentials, `422` for invalid input, `503` while the engine is loading, and `409` when voice functionality is unavailable.
+
+## Development
+
+### Run tests
+
+```bash
+python -m pip install -r requirements.txt
+python -m unittest discover -s tests -v
 ```
-app/                 PyQt5 UI client
+
+The tests currently cover selected Ollama lifecycle and search-language behavior. They do not yet constitute full end-to-end coverage of audio devices, desktop actions or Docker deployment.
+
+### Project structure
+
+```text
+app/                         PyQt desktop client
+  __main__.py                UI entry point
+  window.py                  Main window
+  worker.py                  HTTP/SSE background worker
+  i18n.py                    UI translations
+
 core/
-  __main__.py        local console runner
-  api/
-    app.py           HTTP API (FastAPI)
-    controller.py    state, events, voice loop, settings
-    server.py        backend entry point
-  main_engine/       engine, LLM, actions, voice, database
-  cfgs/              configuration files
+  api/                       FastAPI application and controller
+  main_engine/
+    assistant_service.py     Text request orchestration
+    engine.py                Full voice/action engine
+    response_engine.py       ActionEngine and action routing
+    llm/                     Ollama integration and web search
+    voice_engine/            Vosk and TTS
+    database/                 SQLite persistence
+  cfgs/                      Runtime and action configuration
+  config_manager.py          Modular YAML configuration loader
+
+tests/                       Unit tests
+Dockerfile                   Headless backend image
+compose.yaml                 Ollama + API deployment
+.env.example                 Deployment environment template
 ```
 
-## ActionEngine Configuration
+## Current limitations and roadmap
 
-The ActionEngine configuration is split into focused YAML modules under
-[core/cfgs/assistant](core/cfgs/assistant): `web.yaml` configures search and
-site aliases, `shell.yaml` holds shell-command safety and behavior, and
-`apps.yaml` / `processes.yaml` contain the application and process allowlists.
-This keeps per-machine aliases separate from general behavior settings.
+The project already supports local LLM chat, a desktop voice loop and a small set of deterministic desktop actions. The following capabilities should be treated as future work rather than existing features:
 
-Users can add overrides without editing the built-in modules: create any
-`.yaml` or `.yml` file in [core/cfgs/assistant.d](core/cfgs/assistant.d).
-Overrides are loaded alphabetically by filename and recursively merged, so a
-file can add or replace just a few entries. For example, an override may define
-`shell.apps.my_editor: "app:My Editor"` or add a site alias under `web.sites`.
-Only explicitly configured applications and exact safe commands are allowed;
-arbitrary shell commands remain disabled.
+- LLM tool-calling with structured tool schemas and validated arguments.
+- Multi-step task planning, execution tracking, retries and result verification.
+- A permission/approval layer for file changes and consequential actions.
+- A secure host-side desktop agent so a containerized orchestrator can request Windows actions without running inside the host OS.
+- Integration and end-to-end tests for Docker, API, voice and desktop actions.
+- More complete observability, structured logs and configurable retention.
 
-The former `assistant.yaml` format is still supported as a compatibility
-overlay between built-in modules and `assistant.d` overrides. Explicit
-`ActionEngine(config_path=...)` continues to load the specified single file.
-Closing an allowlisted process is immediate by default; set
-`shell.confirm_process_close: true` to require one of `shell.confirm_words`.
-To use actions through the main controller, run the backend with
-`ASSISTANT_MODE=actions` (or `hybrid`), or create an `AssistentEngine` with
-`assistant_mode="actions"`; a standalone `ActionEngine()` loads the modular
-configuration automatically.
+Contributions and focused bug reports are welcome.
 
-## Configuration files
+---
 
-Project configuration files live under `core/cfgs`. `ConfigStore` in
-`core/cfg.py` resolves paths relative to the project rather than the current
-working directory, supports JSON and YAML, and writes changes atomically. A
-missing file can be initialized with defaults:
+<div align="center">
 
-```python
-from core.cfg import ConfigStore
+**Built for local-first AI experimentation.**
 
-store = ConfigStore()
-settings = store.load("my_settings.json", {"language": "ru"})
-settings["language"] = "en"
-store.save("my_settings.json", settings)
-```
-
-`main_cfg.json` stores startup preferences; the ActionEngine configuration is
-composed by `AssistantConfigLoader` in [core/config_manager.py](core/config_manager.py).
-Invalid or non-mapping config files raise a clear `ValueError` rather than
-silently being ignored.
+</div>
