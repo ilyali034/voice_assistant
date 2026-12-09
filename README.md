@@ -271,7 +271,7 @@ The assistant can use the built-in local Ollama runtime or a cloud/local endpoin
 | Provider | API endpoint | Notes |
 |---|---|---|
 | Ollama | Native Ollama API | Local-first default; no API key |
-| OpenAI | OpenAI API | Enter the model ID enabled for your account |
+| OpenAI | OpenAI API | Enter the model ID enabled for your account |\n| Anthropic | Native Messages API | Claude models; supports tool use |
 | OpenRouter | OpenRouter API | Access models from multiple vendors |
 | DeepSeek | DeepSeek API | Enter a supported chat/reasoner model ID |
 | Groq | Groq OpenAI-compatible API | Model availability depends on your account |
@@ -280,7 +280,7 @@ The assistant can use the built-in local Ollama runtime or a cloud/local endpoin
 | Google Gemini | Gemini OpenAI-compatible endpoint | Uses the OpenAI-compatible API surface |
 | Custom | Any OpenAI-compatible endpoint | LM Studio, vLLM and compatible gateways |
 
-Anthropic's native Messages API is not included in this first adapter release. It can be added as a dedicated provider adapter later.
+Anthropic uses its native Messages API adapter; its tool-use blocks are normalized into the same Task Orchestrator interface.
 
 ### Configure in the desktop app
 
