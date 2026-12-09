@@ -277,6 +277,7 @@ class SettingsDialog(QDialog):
     def __init__(self, cfg: dict, parent=None) -> None:
         super().__init__(parent)
         self._lang0 = cfg["lang"]
+        self.test_after_save = False
         self.setWindowTitle(tr("settings"))
         self.setMinimumWidth(520)
         form = QFormLayout(self)
@@ -320,12 +321,19 @@ class SettingsDialog(QDialog):
         form.addRow("API key", self.api_key)
         form.addRow(tr("s_mode"), self.mode)
         form.addRow("", self.tts)
+        test_button = QPushButton("Save and test connection")
+        test_button.clicked.connect(self._accept_and_test)
+        form.addRow(test_button)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText(tr("save"))
         bb.button(QDialogButtonBox.Cancel).setText(tr("cancel"))
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         form.addRow(bb)
+
+    def _accept_and_test(self) -> None:
+        self.test_after_save = True
+        self.accept()
 
     def values(self) -> dict:
         lang = self.lang.currentData()
@@ -872,6 +880,7 @@ class MainWindow(QMainWindow):
         }
         if api_key:
             llm_patch["api_key"] = api_key
+        llm_patch["test_connection"] = dlg.test_after_save
         self.worker.submit("llm", llm_patch) 
         if old["lang"] != self.cfg["lang"]:
             set_lang(self.cfg["lang"])
