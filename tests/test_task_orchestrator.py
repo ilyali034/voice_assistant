@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from core.main_engine.task_orchestrator import HostTaskOrchestrator
+from core.api.app import create_app
 
 
 class FakeResponse:
@@ -83,6 +84,20 @@ class HostTaskOrchestratorTests(unittest.IsolatedAsyncioTestCase):
         submitted = fake_client.calls[-1][1]["json"]
         self.assertEqual(submitted["steps"][0]["tool"], "workspace.read_file")
         self.assertEqual(submitted["steps"][0]["arguments"]["path"], "notes.txt")
+
+    def test_api_registers_task_routes(self):
+        app = create_app(
+            service=object(),
+            api_key="test-api-key",
+            task_orchestrator=HostTaskOrchestrator(
+                "http://host.docker.internal:8766",
+                "x" * 40,
+            ),
+        )
+        paths = {route.path for route in app.routes}
+        self.assertIn("/v1/tasks", paths)
+        self.assertIn("/v1/tasks/{task_id}", paths)
+        self.assertIn("/v1/tasks/{task_id}/approve", paths)
 
     async def test_no_tool_call_returns_normal_answer(self):
         class NoActionClient(FakeClient):
