@@ -70,6 +70,15 @@ class ProviderEngineTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             self.make_engine("https://user:password@example.test/v1")
 
+    def test_custom_local_endpoint_does_not_require_api_key(self):
+        engine = OpenAICompatibleResponseEngine(
+            provider="custom",
+            model="local-model",
+            base_url="http://127.0.0.1:1234/v1",
+            api_key="",
+        )
+        self.assertNotIn("Authorization", engine._headers())
+
     async def test_chat_completion_uses_bearer_auth_and_selected_model(self):
         engine = self.make_engine()
         with patch("core.main_engine.llm.provider_engine.httpx.AsyncClient", FakeAsyncClient):
