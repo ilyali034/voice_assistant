@@ -17,6 +17,11 @@ from pydantic import BaseModel, Field
 from ..main_engine.assistant_service import AssistantService
 from .controller import AssistantController, NotReadyError, VoiceUnavailableError
 from ..main_engine.task_orchestrator import HostTaskOrchestrator, TaskOrchestrationError
+from ..main_engine.llm.provider_config import (
+    PROVIDER_PRESETS, delete_provider_api_key, get_provider_api_key,
+    list_provider_presets, provider_connection_status, save_provider_api_key,
+)
+from ..main_engine.llm.provider_engine import ProviderError
 
 logger = logging.getLogger(__name__)
 MAX_REQUEST_CHARS = 1800
@@ -49,6 +54,20 @@ class TaskPlanRequest(BaseModel):
 
 class TaskApprovalRequest(BaseModel):
     step_id: str = Field(min_length=1, max_length=64)
+
+
+class LLMProviderPatch(BaseModel):
+    provider: str = Field(min_length=1, max_length=40)
+    model: str = Field(min_length=1, max_length=160)
+    base_url: str | None = Field(default=None, max_length=500)
+    api_key: str | None = Field(default=None, min_length=1, max_length=4096)
+    timeout: float = Field(default=120.0, ge=5.0, le=600.0)
+
+
+class LLMProviderTestRequest(BaseModel):
+    provider: str = Field(min_length=1, max_length=40)
+    model: str = Field(min_length=1, max_length=160)
+    base_url: str | None = Field(default=None, max_length=500)
 
 
 def _sse(event: str, data: dict) -> str:
@@ -182,6 +201,93 @@ def create_app(
         except NotReadyError as error:
             raise HTTPException(status_code=503, detail=str(error)) from error
 
+
+    @app.get("/v1/llm/providers", dependencies=auth)
+    async def llm_providers() -> dict:
+        return {
+            "providers": [
+                {"id": "ollama", "label": "Ollama (local)", "base_url": "http://127.0.0.1:11434", "configured": True, "credential_source": None},
+                *[
+                    {**item, **provider_connection_status(item["id"])}
+                    for item in list_provider_presets()
+                ],
+            ],
+            "active": controller.settings.get("provider", "ollama") if controller else "ollama",
+            "model": controller.settings.get("model") if controller else None,
+        }
+
+    @app.put("/v1/llm/provider", dependencies=auth)
+    async def set_llm_provider(payload: LLMProviderPatch) -> dict:
+        ctl = need_controller()
+        provider = payload.provider.casefold()
+        if provider not in PROVIDER_PRESETS and provider != "ollama":
+            raise HTTPException(status_code=422, detail="Unsupported LLM provider")
+        if provider == "custom" and not payload.base_url:
+            raise HTTPException(status_code=422, detail="A base URL is required for a custom provider")
+        if provider != "ollama" and payload.api_key is not None:
+            try:
+                save_provider_api_key(provider, payload.api_key)
+            except (ValueError, RuntimeError) as error:
+                raise HTTPException(status_code=422, detail=str(error)) from error
+        if provider not in {"ollama", "custom"} and not get_provider_api_key(provider):
+            raise HTTPException(status_code=422, detail="Add an API key before selecting this provider")
+        previous = dict(ctl.settings)
+        patch = {
+            "provider": provider,
+            "model": payload.model,
+            "base_url": payload.base_url or "",
+            "timeout": payload.timeout,
+        }
+        try:
+            result = await ctl.update_settings(patch)
+            if payload.api_key is not None and (
+                previous.get("provider") == provider
+                and previous.get("base_url", "") == (payload.base_url or "")
+            ):
+                await ctl._reload()
+            return {
+                "status": "configured",
+                "provider": provider,
+                "model": result["model"],
+                "base_url": result.get("base_url") or None,
+                "api_key_saved": payload.api_key is not None,
+                "ready": ctl.ready,
+            }
+        except (ValueError, RuntimeError) as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+
+    @app.post("/v1/llm/test", dependencies=auth)
+    async def test_llm_provider(payload: LLMProviderTestRequest) -> dict:
+        ctl = need_controller()
+        provider = payload.provider.casefold()
+        if provider not in PROVIDER_PRESETS and provider != "ollama":
+            raise HTTPException(status_code=422, detail="Unsupported LLM provider")
+        try:
+            from ..main_engine.llm.provider_config import build_response_engine
+            engine = build_response_engine({
+                **ctl.settings,
+                "provider": provider,
+                "model": payload.model,
+                "base_url": payload.base_url or "",
+            })
+            answer = await engine.handle("Reply with OK.", web_search=False)
+            return {"ok": bool(answer.strip()), "provider": provider, "model": payload.model}
+        except (ValueError, RuntimeError, ProviderError) as error:
+            raise HTTPException(status_code=502, detail=str(error)[:300]) from error
+
+    @app.delete("/v1/llm/provider/{provider}/key", dependencies=auth)
+    async def remove_llm_provider_key(provider: str) -> dict:
+        provider = provider.casefold()
+        if provider not in PROVIDER_PRESETS:
+            raise HTTPException(status_code=404, detail="Unknown provider")
+        try:
+            delete_provider_api_key(provider)
+            ctl = controller
+            if ctl is not None and ctl.settings.get("provider") == provider:
+                await ctl.update_settings({"provider": "ollama", "base_url": ""})
+        except (RuntimeError, ValueError) as error:
+            raise HTTPException(status_code=502, detail=str(error)) from error
+        return {"provider": provider, "keyring_key_removed": True}
 
     @app.post("/v1/tasks", dependencies=auth)
     async def create_task(payload: TaskPlanRequest) -> dict:

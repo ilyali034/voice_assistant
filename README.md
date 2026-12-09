@@ -115,7 +115,7 @@ Choose a model by changing `ASSISTANT_MODEL` in `.env`. The default is `llama3.2
 docker compose up -d --build
 ```
 
-Compose starts Ollama, waits for it to become healthy, downloads the configured model, and then starts the API.
+Compose starts Ollama and waits for it to become healthy. It downloads the configured model only when `ASSISTANT_LLM_PROVIDER=ollama`; cloud-provider deployments skip the model download.
 
 Check service status and logs:
 
@@ -262,6 +262,96 @@ Examples of supported requests (depending on the configured aliases and host OS)
 
 To add a trusted application or process, edit the corresponding YAML file or add an override under `core/cfgs/assistant.d/`.
 
+## LLM provider integrations
+
+The assistant can use the built-in local Ollama runtime, OpenAI-compatible cloud/local endpoints, or Anthropic's native Messages API.
+
+### Supported providers
+
+| Provider | API endpoint | Notes |
+|---|---|---|
+| Ollama | Native Ollama API | Local-first default; no API key |
+| OpenAI | OpenAI API | Enter the model ID enabled for your account |
+| Anthropic | Native Messages API | Claude models; supports tool use |
+| OpenRouter | OpenRouter API | Access models from multiple vendors |
+| DeepSeek | DeepSeek API | Enter a supported chat/reasoner model ID |
+| Groq | Groq OpenAI-compatible API | Model availability depends on your account |
+| Together AI | Together API | Hosted open-weight models |
+| Mistral | Mistral API | Mistral models |
+| Google Gemini | Gemini OpenAI-compatible endpoint | Uses the OpenAI-compatible API surface |
+| Custom | Any OpenAI-compatible endpoint | LM Studio, vLLM and compatible gateways |
+
+Anthropic uses its native Messages API adapter; its tool-use blocks are normalized into the same Task Orchestrator interface.
+
+### Configure in the desktop app
+
+1. Open **Settings**.
+2. Select the provider.
+3. Enter the exact model ID from that provider's dashboard.
+4. For a custom endpoint, enter its base URL (for example, `http://127.0.0.1:1234/v1`). Local custom endpoints may be used without an API key.
+5. Paste your API key. The key field is write-only; leave it empty to keep the previously stored key.
+6. Save the settings. The assistant rebuilds the active LLM engine using the selected provider.
+
+On Windows, API keys are stored in the operating system credential store through Python Keyring. They are not written to `QSettings`, the YAML configuration, chat history or the repository. The API never returns the key. Protect the local API with `ASSISTANT_API_KEY` and do not expose it directly to the public internet.
+
+### Configure through the API
+
+List providers and their configured status:
+
+```bash
+curl http://127.0.0.1:8765/v1/llm/providers \
+  -H "Authorization: Bearer YOUR_API_KEY"
+```
+
+Save a provider, model and API key:
+
+```bash
+curl -X PUT http://127.0.0.1:8765/v1/llm/provider \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "provider": "openai",
+    "model": "gpt-4.1-mini",
+    "api_key": "YOUR_PROVIDER_API_KEY"
+  }'
+```
+
+Test the configured provider:
+
+```bash
+curl -X POST http://127.0.0.1:8765/v1/llm/test \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"provider":"openai","model":"gpt-4.1-mini"}'
+```
+
+Remove a saved provider key:
+
+```bash
+curl -X DELETE http://127.0.0.1:8765/v1/llm/provider/openai/key \
+  -H "Authorization: Bearer YOUR_API_KEY"
+```
+
+The provider key is sent only to the local assistant API over the configured connection and stored in the host credential store. Use HTTPS if the API is accessed remotely.
+
+### Docker / headless deployment
+
+For a container deployment, provide the selected provider and key through the deployment environment instead of the desktop OS keyring:
+
+```dotenv
+ASSISTANT_LLM_PROVIDER=openai
+ASSISTANT_MODEL=gpt-4.1-mini
+ASSISTANT_LLM_API_KEY=your-provider-key
+ASSISTANT_LLM_BASE_URL=
+ASSISTANT_LLM_TIMEOUT_S=120
+```
+
+For OpenAI-compatible custom endpoints, set `ASSISTANT_LLM_PROVIDER=custom` and provide `ASSISTANT_LLM_BASE_URL`. Compose skips the Ollama model download when a cloud provider is selected. Keep `.env` out of version control and restrict access to the host.
+
+### Tool calling
+
+The Task Orchestrator uses the same provider-neutral `handle_with_tools` interface for Ollama, Anthropic and OpenAI-compatible providers. The model receives only tools registered by the Host Agent. The Host Agent validates the plan again, and sensitive operations still pause for explicit approval. Tool calling availability depends on the selected model and provider.
+
 ## Configuration
 
 | Variable | Default | Description |
@@ -271,7 +361,11 @@ To add a trusted application or process, edit the corresponding YAML file or add
 | `ASSISTANT_PORT` | `8765` | Backend port |
 | `ASSISTANT_VOICE` | `1` | `1` full host voice engine; `0` headless text mode |
 | `ASSISTANT_MODE` | `hybrid` | `hybrid`, `llm` or `actions` (full engine) |
-| `ASSISTANT_MODEL` | `llama3.2` | Ollama model name |
+| `ASSISTANT_MODEL` | `llama3.2` | Selected provider's model ID |
+| `ASSISTANT_LLM_PROVIDER` | `ollama` | `ollama`, `openai`, `anthropic`, `openrouter`, `deepseek`, `groq`, `together`, `mistral`, `gemini` or `custom` |
+| `ASSISTANT_LLM_BASE_URL` | Provider default | Optional OpenAI-compatible API base URL |
+| `ASSISTANT_LLM_API_KEY` | Empty | API key fallback for container/headless deployments |
+| `ASSISTANT_LLM_TIMEOUT_S` | `120` | LLM request timeout |
 | `ASSISTANT_LANGUAGE` | `ru` | Assistant language: `ru` or `en` |
 | `ASSISTANT_WAKE` | Language default | Wake word |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama API URL |
@@ -351,7 +445,12 @@ The first structured task-execution layer is available as an experimental compon
 | `workspace.list_files` | List up to 200 entries in a directory | Allowed |
 | `workspace.read_file` | Read UTF-8 text files up to 1 MB | Allowed |
 | `workspace.create_directory` | Create a directory | Allowed |
-| `workspace.write_file` | Create or replace a UTF-8 text file | Requires explicit approval |\n| `windows.launch_app` | Launch an app configured in `apps.yaml` | Allowlist only; Windows only |\n| `windows.open_url` | Open an HTTP(S) URL in the default browser | URL validation |\n| `windows.search_web` | Search with the configured search engine | Query length limited |\n| `windows.list_processes` | List up to 100 allowlisted process names | Read-only |\n| `windows.terminate_process` | Request termination by configured process alias | Requires explicit approval |
+| `workspace.write_file` | Create or replace a UTF-8 text file | Requires explicit approval |
+| `windows.launch_app` | Launch an app configured in `apps.yaml` | Allowlist only; Windows only |
+| `windows.open_url` | Open an HTTP(S) URL in the default browser | URL validation |
+| `windows.search_web` | Search with the configured search engine | Query length limited |
+| `windows.list_processes` | List up to 100 allowlisted process names | Read-only |
+| `windows.terminate_process` | Request termination by configured process alias | Requires explicit approval |
 
 All paths are resolved beneath `ASSISTANT_WORKSPACE`. Absolute paths and path traversal are rejected. File writes are limited to 500,000 characters. Windows application aliases and process names are loaded from the existing `core/cfgs/assistant/apps.yaml` and `processes.yaml` allowlists. URL opening accepts only HTTP(S) addresses; it does not fetch the URL from the Host Agent. Process listing is filtered to configured executable names. Process termination always pauses for explicit approval. The agent does not expose an arbitrary shell or PowerShell tool.
 
