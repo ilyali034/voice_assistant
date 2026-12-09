@@ -6,4 +6,6 @@ ddgs
 requests
 beautifulsoup4
 sentence-transformers
-httpx\nkeyring\n
+httpx
+keyring
+keyring
