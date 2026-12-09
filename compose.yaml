@@ -25,8 +25,9 @@ services:
     environment:
       OLLAMA_HOST: http://ollama:11434
       ASSISTANT_MODEL: ${ASSISTANT_MODEL:-llama3.2}
+      ASSISTANT_LLM_PROVIDER: ${ASSISTANT_LLM_PROVIDER:-ollama}
     entrypoint: ["/bin/sh", "-c"]
-    command: ["ollama pull \"$$ASSISTANT_MODEL\""]
+    command: ["if [ \"$ASSISTANT_LLM_PROVIDER\" = \"ollama\" ]; then ollama pull \"$ASSISTANT_MODEL\"; else echo \"Skipping Ollama model download for cloud provider\"; fi"]
     restart: "no"
 
   assistant-api:
@@ -45,6 +46,10 @@ services:
       ASSISTANT_VOICE: "0"
       ASSISTANT_MODE: llm
       ASSISTANT_MODEL: ${ASSISTANT_MODEL:-llama3.2}
+      ASSISTANT_LLM_PROVIDER: ${ASSISTANT_LLM_PROVIDER:-ollama}
+      ASSISTANT_LLM_BASE_URL: ${ASSISTANT_LLM_BASE_URL:-}
+      ASSISTANT_LLM_API_KEY: ${ASSISTANT_LLM_API_KEY:-}
+      ASSISTANT_LLM_TIMEOUT_S: ${ASSISTANT_LLM_TIMEOUT_S:-120}
       ASSISTANT_LANGUAGE: ${ASSISTANT_LANGUAGE:-ru}
       OLLAMA_BASE_URL: http://ollama:11434
       OLLAMA_TIMEOUT_S: ${OLLAMA_TIMEOUT_S:-180}
