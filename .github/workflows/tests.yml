@@ -1,0 +1,29 @@
+name: Python tests
+
+on:
+  push:
+    branches:
+      - main
+      - feature/docker-production
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest psutil PyYAML fastapi uvicorn pydantic
+      - name: Run focused unit tests
+        run: |
+          python -m pytest -q tests/test_task_engine.py tests/test_action_engine.py
