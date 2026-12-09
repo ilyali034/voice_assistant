@@ -271,7 +271,8 @@ The assistant can use the built-in local Ollama runtime or a cloud/local endpoin
 | Provider | API endpoint | Notes |
 |---|---|---|
 | Ollama | Native Ollama API | Local-first default; no API key |
-| OpenAI | OpenAI API | Enter the model ID enabled for your account |\n| Anthropic | Native Messages API | Claude models; supports tool use |
+| OpenAI | OpenAI API | Enter the model ID enabled for your account |
+| Anthropic | Native Messages API | Claude models; supports tool use |
 | OpenRouter | OpenRouter API | Access models from multiple vendors |
 | DeepSeek | DeepSeek API | Enter a supported chat/reasoner model ID |
 | Groq | Groq OpenAI-compatible API | Model availability depends on your account |
