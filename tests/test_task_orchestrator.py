@@ -93,6 +93,9 @@ class HostTaskOrchestratorTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("/v1/tasks", paths)
         self.assertIn("/v1/tasks/{task_id}", paths)
         self.assertIn("/v1/tasks/{task_id}/approve", paths)
+        self.assertIn("/v1/llm/providers", paths)
+        self.assertIn("/v1/llm/provider", paths)
+        self.assertIn("/v1/llm/test", paths)
 
     async def test_no_tool_call_returns_normal_answer(self):
         class NoActionLLM:
