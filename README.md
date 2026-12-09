@@ -335,6 +335,73 @@ compose.yaml                 Ollama + API deployment
 .env.example                 Deployment environment template
 ```
 
+## Experimental task execution and Windows Host Agent
+
+The first structured task-execution layer is available as an experimental component. It accepts a bounded JSON plan, validates every tool name and argument, executes steps in order, pauses before approved-only operations, and writes an audit trail.
+
+### Current host tools
+
+| Tool | Capability | Policy |
+|---|---|---|
+| `workspace.list_files` | List up to 200 entries in a directory | Allowed |
+| `workspace.read_file` | Read UTF-8 text files up to 1 MB | Allowed |
+| `workspace.create_directory` | Create a directory | Allowed |
+| `workspace.write_file` | Create or replace a UTF-8 text file | Requires explicit approval |
+
+All paths are resolved beneath `ASSISTANT_WORKSPACE`. Absolute paths and path traversal are rejected. File writes are limited to 500,000 characters. The agent does not expose an arbitrary shell or PowerShell tool.
+
+### Start the Windows Host Agent
+
+Run this in a separate PowerShell terminal on the host. Use the full project dependencies and a dedicated token:
+
+```powershell
+python -m pip install -r requirements.txt
+$env:ASSISTANT_HOST_AGENT_TOKEN = python -c "import secrets; print(secrets.token_urlsafe(32))"
+$env:ASSISTANT_WORKSPACE = "$HOME\VoiceAssistantWorkspace"
+$env:ASSISTANT_HOST_AGENT_HOST = "127.0.0.1"
+$env:ASSISTANT_HOST_AGENT_PORT = "8766"
+python -m core.host_agent.server
+```
+
+Keep the generated token in the same terminal session or a secure local secret store. Do not commit it. The agent binds to loopback by default and exposes a separate token-protected API.
+
+### API example
+
+List available tools:
+
+```powershell
+$headers = @{ Authorization = "Bearer $env:ASSISTANT_HOST_AGENT_TOKEN" }
+Invoke-RestMethod http://127.0.0.1:8766/v1/tools -Headers $headers
+```
+
+Submit a structured task (the file write will pause for approval):
+
+```powershell
+$body = @{
+  objective = "Create a small project README"
+  steps = @(
+    @{ id = "folder"; tool = "workspace.create_directory"; arguments = @{ path = "demo" } }
+    @{ id = "readme"; tool = "workspace.write_file"; arguments = @{ path = "demo/README.md"; content = "# Demo" } }
+  )
+} | ConvertTo-Json -Depth 8
+
+$task = Invoke-RestMethod http://127.0.0.1:8766/v1/tasks -Method Post -Headers $headers -ContentType "application/json" -Body $body
+$task
+```
+
+Approve the pending write only after reviewing the task and target path:
+
+```powershell
+$approval = @{ step_id = "readme" } | ConvertTo-Json
+Invoke-RestMethod "http://127.0.0.1:8766/v1/tasks/$($task.id)/approve" -Method Post -Headers $headers -ContentType "application/json" -Body $approval
+```
+
+Task state is currently held in process memory; the JSONL audit log is stored under the workspace's `.assistant` directory by default. Restarting the host agent clears in-memory task state.
+
+**Docker integration status:** the host agent is currently a separately launched Windows service. The existing Docker API does not yet generate plans or call the host agent. For Docker Desktop networking, a future bridge can use `host.docker.internal`; the host agent must then listen on a host-reachable interface and Windows Firewall must restrict access to the Docker network. Do not expose port 8766 to a public or untrusted network.
+
+**LLM planning status:** this release executes validated structured plans supplied to the Host Agent. Ollama tool-calling and automatic natural-language-to-plan generation are the next integration step; they are not yet claimed as implemented.
+
 ## Current limitations and roadmap
 
 The project already supports local LLM chat, a desktop voice loop and a small set of deterministic desktop actions. The following capabilities should be treated as future work rather than existing features:
