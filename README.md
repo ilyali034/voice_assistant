@@ -264,7 +264,7 @@ To add a trusted application or process, edit the corresponding YAML file or add
 
 ## LLM provider integrations
 
-The assistant can use the built-in local Ollama runtime or a cloud/local endpoint that implements the OpenAI Chat Completions API.
+The assistant can use the built-in local Ollama runtime, OpenAI-compatible cloud/local endpoints, or Anthropic's native Messages API.
 
 ### Supported providers
 
@@ -350,7 +350,7 @@ For OpenAI-compatible custom endpoints, set `ASSISTANT_LLM_PROVIDER=custom` and 
 
 ### Tool calling
 
-The Task Orchestrator uses the same provider-neutral `handle_with_tools` interface for Ollama and OpenAI-compatible providers. The model receives only tools registered by the Host Agent. The Host Agent validates the plan again, and sensitive operations still pause for explicit approval. Tool calling availability depends on the selected model and provider.
+The Task Orchestrator uses the same provider-neutral `handle_with_tools` interface for Ollama, Anthropic and OpenAI-compatible providers. The model receives only tools registered by the Host Agent. The Host Agent validates the plan again, and sensitive operations still pause for explicit approval. Tool calling availability depends on the selected model and provider.
 
 ## Configuration
 
@@ -362,7 +362,7 @@ The Task Orchestrator uses the same provider-neutral `handle_with_tools` interfa
 | `ASSISTANT_VOICE` | `1` | `1` full host voice engine; `0` headless text mode |
 | `ASSISTANT_MODE` | `hybrid` | `hybrid`, `llm` or `actions` (full engine) |
 | `ASSISTANT_MODEL` | `llama3.2` | Selected provider's model ID |
-| `ASSISTANT_LLM_PROVIDER` | `ollama` | `ollama`, `openai`, `openrouter`, `deepseek`, `groq`, `together`, `mistral`, `gemini` or `custom` |
+| `ASSISTANT_LLM_PROVIDER` | `ollama` | `ollama`, `openai`, `anthropic`, `openrouter`, `deepseek`, `groq`, `together`, `mistral`, `gemini` or `custom` |
 | `ASSISTANT_LLM_BASE_URL` | Provider default | Optional OpenAI-compatible API base URL |
 | `ASSISTANT_LLM_API_KEY` | Empty | API key fallback for container/headless deployments |
 | `ASSISTANT_LLM_TIMEOUT_S` | `120` | LLM request timeout |
