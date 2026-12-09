@@ -229,7 +229,7 @@ def create_app(
                 save_provider_api_key(provider, payload.api_key)
             except (ValueError, RuntimeError) as error:
                 raise HTTPException(status_code=422, detail=str(error)) from error
-        if provider != "ollama" and not get_provider_api_key(provider):
+        if provider not in {"ollama", "custom"} and not get_provider_api_key(provider):
             raise HTTPException(status_code=422, detail="Add an API key before selecting this provider")
         previous = dict(ctl.settings)
         patch = {
