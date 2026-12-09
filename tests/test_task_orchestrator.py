@@ -100,7 +100,7 @@ class HostTaskOrchestratorTests(unittest.IsolatedAsyncioTestCase):
                 return {"content": "Here is an explanation.", "tool_calls": []}
 
         orchestrator = HostTaskOrchestrator("http://host.docker.internal:8766", "x" * 40)
-        with patch("core.main_engine.task_orchestrator.httpx.AsyncClient", return_value=NoActionClient()):
+        with patch("core.main_engine.task_orchestrator.httpx.AsyncClient", return_value=FakeClient()):
             result = await orchestrator.plan_and_submit(NoActionLLM(), "Explain Docker")
         self.assertEqual(result["status"], "no_action")
         self.assertEqual(result["response"], "Here is an explanation.")
