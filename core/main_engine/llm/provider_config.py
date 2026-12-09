@@ -68,3 +68,38 @@ def provider_connection_status(provider: str) -> dict[str, Any]:
         "configured": configured,
         "credential_source": "keyring_or_environment" if configured else None,
     }
+
+
+def build_response_engine(settings: dict[str, Any]):
+    """Construct the selected provider without exposing credentials in settings."""
+    from .ollama_engine import OllamaResponseEngine
+    from .provider_engine import OpenAICompatibleResponseEngine
+
+    provider = str(settings.get("provider", os.environ.get("ASSISTANT_LLM_PROVIDER", "ollama"))).casefold()
+    model = str(settings.get("model", os.environ.get("ASSISTANT_MODEL", "llama3.2")))
+    lang = str(settings.get("lang", "ru"))
+    timeout = float(settings.get("timeout", os.environ.get("ASSISTANT_LLM_TIMEOUT_S", "120")))
+
+    if provider == "ollama":
+        return OllamaResponseEngine(
+            model=model,
+            base_url=str(settings.get("base_url") or os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434")),
+            timeout=timeout,
+            lang=lang,
+        )
+
+    preset = PROVIDER_PRESETS.get(provider)
+    if preset is None:
+        raise ValueError(f"Unsupported LLM provider: {provider}")
+    base_url = str(settings.get("base_url") or preset["base_url"])
+    api_key = get_provider_api_key(provider)
+    if not api_key:
+        raise ValueError(f"No API key configured for provider '{provider}'. Add it in LLM settings.")
+    return OpenAICompatibleResponseEngine(
+        provider=provider,
+        model=model,
+        base_url=base_url,
+        api_key=api_key,
+        timeout=timeout,
+        lang=lang,
+    )
