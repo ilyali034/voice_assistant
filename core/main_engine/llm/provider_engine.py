@@ -43,7 +43,7 @@ class OpenAICompatibleResponseEngine:
         )
         if not self.model:
             raise ValueError("A model name is required")
-        if not self.api_key:
+        if not self.api_key and provider != "custom":
             raise ValueError("An API key is required for this provider")
 
     @staticmethod
@@ -61,10 +61,10 @@ class OpenAICompatibleResponseEngine:
         return value
 
     def _headers(self) -> dict[str, str]:
-        return {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-        }
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        return headers
 
     async def _chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         payload: dict[str, Any] = {
