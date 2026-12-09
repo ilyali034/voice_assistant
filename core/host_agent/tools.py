@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from ..main_engine.task_engine import ToolRegistry, ToolSpec, TaskValidationError
+from .windows_tools import register_windows_tools
 
 MAX_READ_BYTES = 1_000_000
 MAX_WRITE_CHARS = 500_000
@@ -120,4 +121,5 @@ def build_workspace_registry(root: str | Path) -> ToolRegistry:
         handler=workspace.write_file,
         requires_approval=True,
     ))
+    register_windows_tools(registry)
     return registry
