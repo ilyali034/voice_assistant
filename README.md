@@ -356,7 +356,7 @@ Run this in a separate PowerShell terminal on the host. Use the full project dep
 
 ```powershell
 python -m pip install -r requirements.txt
-$env:ASSISTANT_HOST_AGENT_TOKEN = python -c "import secrets; print(secrets.token_urlsafe(32))"
+$env:ASSISTANT_HOST_AGENT_TOKEN = (python -c "import secrets; print(secrets.token_urlsafe(32))")
 $env:ASSISTANT_WORKSPACE = "$HOME\VoiceAssistantWorkspace"
 $env:ASSISTANT_HOST_AGENT_HOST = "127.0.0.1"
 $env:ASSISTANT_HOST_AGENT_PORT = "8766"
