@@ -23,7 +23,7 @@ jobs:
       - name: Install test dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pytest psutil PyYAML fastapi uvicorn pydantic
+          python -m pip install pytest psutil PyYAML fastapi uvicorn pydantic httpx
       - name: Run focused unit tests
         run: |
-          python -m pytest -q tests/test_task_engine.py tests/test_action_engine.py
+          python -m pytest -q tests/test_task_engine.py tests/test_task_orchestrator.py tests/test_action_engine.py
