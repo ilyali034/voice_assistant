@@ -19,7 +19,7 @@ import uvicorn
 from fastapi import FastAPI
 
 from ..main_engine.assistant_service import AssistantService
-from ..main_engine.llm.ollama_engine import OllamaResponseEngine
+from ..main_engine.llm.provider_config import build_response_engine
 from .app import create_app
 from .controller import DEFAULT_WAKE, AssistantController
 from ..main_engine.task_orchestrator import HostTaskOrchestrator
@@ -28,12 +28,7 @@ from ..main_engine.task_orchestrator import HostTaskOrchestrator
 class TextEngine:
 
     def __init__(self, cfg: dict) -> None:
-        self.llm_engine = OllamaResponseEngine(
-            model=cfg["model"],
-            base_url=os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
-            timeout=float(os.environ.get("OLLAMA_TIMEOUT_S", "120")),
-            lang=cfg["lang"],
-        )
+        self.llm_engine = build_response_engine(cfg)
         self.service = AssistantService({"llm": self.llm_engine}, assistant_mode="llm")
 
     def select_mode(self, mode: str) -> None:
@@ -55,6 +50,7 @@ def _full_engine(cfg: dict):
         llm_model=cfg["model"],
         ollama_url=os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434"),
         ollama_timeout=float(os.environ.get("OLLAMA_TIMEOUT_S", "120")),
+        llm_engine=build_response_engine(cfg),
     )
 
 
@@ -70,6 +66,8 @@ def create_server_app(api_key: str | None = None) -> FastAPI:
         {
             "mode": os.environ.get("ASSISTANT_MODE", "hybrid" if voice else "llm"),
             "model": os.environ.get("ASSISTANT_MODEL", "llama3.2"),
+            "provider": os.environ.get("ASSISTANT_LLM_PROVIDER", "ollama"),
+            "base_url": os.environ.get("ASSISTANT_LLM_BASE_URL", ""),
             "lang": lang,
             "wake": os.environ.get("ASSISTANT_WAKE", DEFAULT_WAKE.get(lang, "ассистент")),
         },
