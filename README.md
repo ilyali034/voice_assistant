@@ -262,6 +262,95 @@ Examples of supported requests (depending on the configured aliases and host OS)
 
 To add a trusted application or process, edit the corresponding YAML file or add an override under `core/cfgs/assistant.d/`.
 
+## LLM provider integrations
+
+The assistant can use the built-in local Ollama runtime or a cloud/local endpoint that implements the OpenAI Chat Completions API.
+
+### Supported providers
+
+| Provider | API endpoint | Notes |
+|---|---|---|
+| Ollama | Native Ollama API | Local-first default; no API key |
+| OpenAI | OpenAI API | Enter the model ID enabled for your account |
+| OpenRouter | OpenRouter API | Access models from multiple vendors |
+| DeepSeek | DeepSeek API | Enter a supported chat/reasoner model ID |
+| Groq | Groq OpenAI-compatible API | Model availability depends on your account |
+| Together AI | Together API | Hosted open-weight models |
+| Mistral | Mistral API | Mistral models |
+| Google Gemini | Gemini OpenAI-compatible endpoint | Uses the OpenAI-compatible API surface |
+| Custom | Any OpenAI-compatible endpoint | LM Studio, vLLM and compatible gateways |
+
+Anthropic's native Messages API is not included in this first adapter release. It can be added as a dedicated provider adapter later.
+
+### Configure in the desktop app
+
+1. Open **Settings**.
+2. Select the provider.
+3. Enter the exact model ID from that provider's dashboard.
+4. For a custom endpoint, enter its base URL (for example, `http://127.0.0.1:1234/v1`).
+5. Paste your API key. The key field is write-only; leave it empty to keep the previously stored key.
+6. Save the settings. The assistant rebuilds the active LLM engine using the selected provider.
+
+On Windows, API keys are stored in the operating system credential store through Python Keyring. They are not written to `QSettings`, the YAML configuration, chat history or the repository. The API never returns the key. Protect the local API with `ASSISTANT_API_KEY` and do not expose it directly to the public internet.
+
+### Configure through the API
+
+List providers and their configured status:
+
+```bash
+curl http://127.0.0.1:8765/v1/llm/providers \
+  -H "Authorization: Bearer YOUR_API_KEY"
+```
+
+Save a provider, model and API key:
+
+```bash
+curl -X PUT http://127.0.0.1:8765/v1/llm/provider \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "provider": "openai",
+    "model": "gpt-4.1-mini",
+    "api_key": "YOUR_PROVIDER_API_KEY"
+  }'
+```
+
+Test the configured provider:
+
+```bash
+curl -X POST http://127.0.0.1:8765/v1/llm/test \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"provider":"openai","model":"gpt-4.1-mini"}'
+```
+
+Remove a saved provider key:
+
+```bash
+curl -X DELETE http://127.0.0.1:8765/v1/llm/provider/openai/key \
+  -H "Authorization: Bearer YOUR_API_KEY"
+```
+
+The provider key is sent only to the local assistant API over the configured connection and stored in the host credential store. Use HTTPS if the API is accessed remotely.
+
+### Docker / headless deployment
+
+For a container deployment, provide the selected provider and key through the deployment environment instead of the desktop OS keyring:
+
+```dotenv
+ASSISTANT_LLM_PROVIDER=openai
+ASSISTANT_MODEL=gpt-4.1-mini
+ASSISTANT_LLM_API_KEY=your-provider-key
+ASSISTANT_LLM_BASE_URL=
+ASSISTANT_LLM_TIMEOUT_S=120
+```
+
+For OpenAI-compatible custom endpoints, set `ASSISTANT_LLM_PROVIDER=custom` and provide `ASSISTANT_LLM_BASE_URL`. Compose skips the Ollama model download when a cloud provider is selected. Keep `.env` out of version control and restrict access to the host.
+
+### Tool calling
+
+The Task Orchestrator uses the same provider-neutral `handle_with_tools` interface for Ollama and OpenAI-compatible providers. The model receives only tools registered by the Host Agent. The Host Agent validates the plan again, and sensitive operations still pause for explicit approval. Tool calling availability depends on the selected model and provider.
+
 ## Configuration
 
 | Variable | Default | Description |
@@ -271,7 +360,7 @@ To add a trusted application or process, edit the corresponding YAML file or add
 | `ASSISTANT_PORT` | `8765` | Backend port |
 | `ASSISTANT_VOICE` | `1` | `1` full host voice engine; `0` headless text mode |
 | `ASSISTANT_MODE` | `hybrid` | `hybrid`, `llm` or `actions` (full engine) |
-| `ASSISTANT_MODEL` | `llama3.2` | Ollama model name |
+| `ASSISTANT_MODEL` | `llama3.2` | Selected provider's model ID |\n| `ASSISTANT_LLM_PROVIDER` | `ollama` | `ollama`, `openai`, `openrouter`, `deepseek`, `groq`, `together`, `mistral`, `gemini` or `custom` |\n| `ASSISTANT_LLM_BASE_URL` | Provider default | Optional OpenAI-compatible API base URL |\n| `ASSISTANT_LLM_API_KEY` | Empty | API key fallback for container/headless deployments |\n| `ASSISTANT_LLM_TIMEOUT_S` | `120` | LLM request timeout |
 | `ASSISTANT_LANGUAGE` | `ru` | Assistant language: `ru` or `en` |
 | `ASSISTANT_WAKE` | Language default | Wake word |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama API URL |
