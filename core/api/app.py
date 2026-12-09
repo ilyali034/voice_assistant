@@ -17,7 +17,11 @@ from pydantic import BaseModel, Field
 from ..main_engine.assistant_service import AssistantService
 from .controller import AssistantController, NotReadyError, VoiceUnavailableError
 from ..main_engine.task_orchestrator import HostTaskOrchestrator, TaskOrchestrationError
-from ..main_engine.llm.provider_config import (\n    PROVIDER_PRESETS, delete_provider_api_key, get_provider_api_key,\n    list_provider_presets, provider_connection_status, save_provider_api_key,\n)\nfrom ..main_engine.llm.provider_engine import ProviderError
+from ..main_engine.llm.provider_config import (
+    PROVIDER_PRESETS, delete_provider_api_key, get_provider_api_key,
+    list_provider_presets, provider_connection_status, save_provider_api_key,
+)
+from ..main_engine.llm.provider_engine import ProviderError
 
 logger = logging.getLogger(__name__)
 MAX_REQUEST_CHARS = 1800
@@ -67,7 +71,10 @@ class LLMProviderTestRequest(BaseModel):
 
 
 def _sse(event: str, data: dict) -> str:
-    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+    return f"event: {event}
+data: {json.dumps(data, ensure_ascii=False)}
+
+"
 
 
 def create_app(
@@ -152,7 +159,9 @@ def create_app(
                     try:
                         item = await asyncio.wait_for(queue.get(), SSE_PING_S)
                     except asyncio.TimeoutError:
-                        yield ": ping\n\n"
+                        yield ": ping
+
+"
                         continue
                     if item is None:
                         return
