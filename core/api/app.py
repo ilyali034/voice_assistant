@@ -208,8 +208,11 @@ def create_app(
     async def llm_providers() -> dict:
         return {
             "providers": [
-                {**item, **provider_connection_status(item["id"])}
-                for item in list_provider_presets()
+                {"id": "ollama", "label": "Ollama (local)", "base_url": "http://127.0.0.1:11434", "configured": True, "credential_source": None},
+                *[
+                    {**item, **provider_connection_status(item["id"])}
+                    for item in list_provider_presets()
+                ],
             ],
             "active": controller.settings.get("provider", "ollama") if controller else "ollama",
             "model": controller.settings.get("model") if controller else None,
@@ -281,9 +284,12 @@ def create_app(
             raise HTTPException(status_code=404, detail="Unknown provider")
         try:
             delete_provider_api_key(provider)
-        except RuntimeError as error:
+            ctl = controller
+            if ctl is not None and ctl.settings.get("provider") == provider:
+                await ctl.update_settings({"provider": "ollama", "base_url": ""})
+        except (RuntimeError, ValueError) as error:
             raise HTTPException(status_code=502, detail=str(error)) from error
-        return {"provider": provider, "api_key_removed": True}
+        return {"provider": provider, "keyring_key_removed": True}
 
     @app.post("/v1/tasks", dependencies=auth)
     async def create_task(payload: TaskPlanRequest) -> dict:
