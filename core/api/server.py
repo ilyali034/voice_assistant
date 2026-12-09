@@ -68,6 +68,7 @@ def create_server_app(api_key: str | None = None) -> FastAPI:
             "model": os.environ.get("ASSISTANT_MODEL", "llama3.2"),
             "provider": os.environ.get("ASSISTANT_LLM_PROVIDER", "ollama"),
             "base_url": os.environ.get("ASSISTANT_LLM_BASE_URL", ""),
+            "timeout": float(os.environ.get("ASSISTANT_LLM_TIMEOUT_S", "120")),
             "lang": lang,
             "wake": os.environ.get("ASSISTANT_WAKE", DEFAULT_WAKE.get(lang, "ассистент")),
         },
