@@ -360,7 +360,11 @@ The Task Orchestrator uses the same provider-neutral `handle_with_tools` interfa
 | `ASSISTANT_PORT` | `8765` | Backend port |
 | `ASSISTANT_VOICE` | `1` | `1` full host voice engine; `0` headless text mode |
 | `ASSISTANT_MODE` | `hybrid` | `hybrid`, `llm` or `actions` (full engine) |
-| `ASSISTANT_MODEL` | `llama3.2` | Selected provider's model ID |\n| `ASSISTANT_LLM_PROVIDER` | `ollama` | `ollama`, `openai`, `openrouter`, `deepseek`, `groq`, `together`, `mistral`, `gemini` or `custom` |\n| `ASSISTANT_LLM_BASE_URL` | Provider default | Optional OpenAI-compatible API base URL |\n| `ASSISTANT_LLM_API_KEY` | Empty | API key fallback for container/headless deployments |\n| `ASSISTANT_LLM_TIMEOUT_S` | `120` | LLM request timeout |
+| `ASSISTANT_MODEL` | `llama3.2` | Selected provider's model ID |
+| `ASSISTANT_LLM_PROVIDER` | `ollama` | `ollama`, `openai`, `openrouter`, `deepseek`, `groq`, `together`, `mistral`, `gemini` or `custom` |
+| `ASSISTANT_LLM_BASE_URL` | Provider default | Optional OpenAI-compatible API base URL |
+| `ASSISTANT_LLM_API_KEY` | Empty | API key fallback for container/headless deployments |
+| `ASSISTANT_LLM_TIMEOUT_S` | `120` | LLM request timeout |
 | `ASSISTANT_LANGUAGE` | `ru` | Assistant language: `ru` or `en` |
 | `ASSISTANT_WAKE` | Language default | Wake word |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama API URL |
@@ -440,7 +444,12 @@ The first structured task-execution layer is available as an experimental compon
 | `workspace.list_files` | List up to 200 entries in a directory | Allowed |
 | `workspace.read_file` | Read UTF-8 text files up to 1 MB | Allowed |
 | `workspace.create_directory` | Create a directory | Allowed |
-| `workspace.write_file` | Create or replace a UTF-8 text file | Requires explicit approval |\n| `windows.launch_app` | Launch an app configured in `apps.yaml` | Allowlist only; Windows only |\n| `windows.open_url` | Open an HTTP(S) URL in the default browser | URL validation |\n| `windows.search_web` | Search with the configured search engine | Query length limited |\n| `windows.list_processes` | List up to 100 allowlisted process names | Read-only |\n| `windows.terminate_process` | Request termination by configured process alias | Requires explicit approval |
+| `workspace.write_file` | Create or replace a UTF-8 text file | Requires explicit approval |
+| `windows.launch_app` | Launch an app configured in `apps.yaml` | Allowlist only; Windows only |
+| `windows.open_url` | Open an HTTP(S) URL in the default browser | URL validation |
+| `windows.search_web` | Search with the configured search engine | Query length limited |
+| `windows.list_processes` | List up to 100 allowlisted process names | Read-only |
+| `windows.terminate_process` | Request termination by configured process alias | Requires explicit approval |
 
 All paths are resolved beneath `ASSISTANT_WORKSPACE`. Absolute paths and path traversal are rejected. File writes are limited to 500,000 characters. Windows application aliases and process names are loaded from the existing `core/cfgs/assistant/apps.yaml` and `processes.yaml` allowlists. URL opening accepts only HTTP(S) addresses; it does not fetch the URL from the Host Agent. Process listing is filtered to configured executable names. Process termination always pauses for explicit approval. The agent does not expose an arbitrary shell or PowerShell tool.
 
