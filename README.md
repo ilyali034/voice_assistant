@@ -288,7 +288,7 @@ Anthropic uses its native Messages API adapter; its tool-use blocks are normaliz
 1. Open **Settings**.
 2. Select the provider.
 3. Enter the exact model ID from that provider's dashboard.
-4. For a custom endpoint, enter its base URL (for example, `http://127.0.0.1:1234/v1`).
+4. For a custom endpoint, enter its base URL (for example, `http://127.0.0.1:1234/v1`). Local custom endpoints may be used without an API key.
 5. Paste your API key. The key field is write-only; leave it empty to keep the previously stored key.
 6. Save the settings. The assistant rebuilds the active LLM engine using the selected provider.
 
