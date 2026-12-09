@@ -10,6 +10,7 @@ import keyring
 KEYRING_SERVICE = "voice-assistant.llm-provider"
 PROVIDER_PRESETS: dict[str, dict[str, str]] = {
     "openai": {"label": "OpenAI", "base_url": "https://api.openai.com/v1"},
+    "anthropic": {"label": "Anthropic", "base_url": "https://api.anthropic.com"},
     "openrouter": {"label": "OpenRouter", "base_url": "https://openrouter.ai/api/v1"},
     "deepseek": {"label": "DeepSeek", "base_url": "https://api.deepseek.com/v1"},
     "groq": {"label": "Groq", "base_url": "https://api.groq.com/openai/v1"},
@@ -74,6 +75,7 @@ def build_response_engine(settings: dict[str, Any]):
     """Construct the selected provider without exposing credentials in settings."""
     from .ollama_engine import OllamaResponseEngine
     from .provider_engine import OpenAICompatibleResponseEngine
+    from .anthropic_engine import AnthropicResponseEngine
 
     provider = str(settings.get("provider", os.environ.get("ASSISTANT_LLM_PROVIDER", "ollama"))).casefold()
     model = str(settings.get("model", os.environ.get("ASSISTANT_MODEL", "llama3.2")))
@@ -95,6 +97,14 @@ def build_response_engine(settings: dict[str, Any]):
     api_key = get_provider_api_key(provider)
     if not api_key:
         raise ValueError(f"No API key configured for provider '{provider}'. Add it in LLM settings.")
+    if provider == "anthropic":
+        return AnthropicResponseEngine(
+            model=model,
+            base_url=base_url,
+            api_key=api_key,
+            timeout=timeout,
+            lang=lang,
+        )
     return OpenAICompatibleResponseEngine(
         provider=provider,
         model=model,
