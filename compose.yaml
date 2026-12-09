@@ -48,6 +48,11 @@ services:
       ASSISTANT_LANGUAGE: ${ASSISTANT_LANGUAGE:-ru}
       OLLAMA_BASE_URL: http://ollama:11434
       OLLAMA_TIMEOUT_S: ${OLLAMA_TIMEOUT_S:-180}
+      ASSISTANT_HOST_AGENT_URL: ${ASSISTANT_HOST_AGENT_URL:-http://host.docker.internal:8766}
+      ASSISTANT_HOST_AGENT_TOKEN: ${ASSISTANT_HOST_AGENT_TOKEN:-}
+      ASSISTANT_HOST_AGENT_TIMEOUT_S: ${ASSISTANT_HOST_AGENT_TIMEOUT_S:-60}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:${ASSISTANT_PORT:-8765}:8765"
     healthcheck:
