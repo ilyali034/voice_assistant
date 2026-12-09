@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from ..main_engine.assistant_service import AssistantService
 from .controller import AssistantController, NotReadyError, VoiceUnavailableError
+from ..main_engine.task_orchestrator import HostTaskOrchestrator, TaskOrchestrationError
 
 logger = logging.getLogger(__name__)
 MAX_REQUEST_CHARS = 1800
@@ -42,6 +43,14 @@ class ListenRequest(BaseModel):
     enabled: bool
 
 
+class TaskPlanRequest(BaseModel):
+    request: str = Field(min_length=1, max_length=MAX_REQUEST_CHARS)
+
+
+class TaskApprovalRequest(BaseModel):
+    step_id: str = Field(min_length=1, max_length=64)
+
+
 def _sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
@@ -50,6 +59,7 @@ def create_app(
     service: AssistantService | None,
     api_key: str,
     controller: AssistantController | None = None,
+    task_orchestrator: HostTaskOrchestrator | None = None,
 ) -> FastAPI:
 
     expected_api_key = api_key.strip()
@@ -171,6 +181,43 @@ def create_app(
             return await ctl.history(limit)
         except NotReadyError as error:
             raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+    @app.post("/v1/tasks", dependencies=auth)
+    async def create_task(payload: TaskPlanRequest) -> dict:
+        ctl = need_controller()
+        if task_orchestrator is None:
+            raise HTTPException(status_code=503, detail="Host Agent integration is not configured.")
+        try:
+            await asyncio.sleep(0)
+            ctl._require_ready()
+            llm_engine = getattr(ctl.engine, "llm_engine", None)
+            if llm_engine is None:
+                raise HTTPException(status_code=503, detail="The active engine does not expose an Ollama model.")
+            return await task_orchestrator.plan_and_submit(llm_engine, payload.request)
+        except NotReadyError as error:
+            raise HTTPException(status_code=503, detail=str(error)) from error
+        except TaskOrchestrationError as error:
+            logger.warning("Task orchestration failed: %s", error)
+            raise HTTPException(status_code=502, detail=str(error)[:500]) from error
+
+    @app.get("/v1/tasks/{task_id}", dependencies=auth)
+    async def get_task(task_id: str) -> dict:
+        if task_orchestrator is None:
+            raise HTTPException(status_code=503, detail="Host Agent integration is not configured.")
+        try:
+            return await task_orchestrator.get_task(task_id)
+        except TaskOrchestrationError as error:
+            raise HTTPException(status_code=502, detail=str(error)[:500]) from error
+
+    @app.post("/v1/tasks/{task_id}/approve", dependencies=auth)
+    async def approve_task(task_id: str, payload: TaskApprovalRequest) -> dict:
+        if task_orchestrator is None:
+            raise HTTPException(status_code=503, detail="Host Agent integration is not configured.")
+        try:
+            return await task_orchestrator.approve(task_id, payload.step_id)
+        except TaskOrchestrationError as error:
+            raise HTTPException(status_code=409, detail=str(error)[:500]) from error
 
     @app.post("/v1/requests", response_model=AssistantResponse, dependencies=auth)
     async def handle_request(payload: AssistantRequest) -> AssistantResponse:
