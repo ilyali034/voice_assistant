@@ -46,18 +46,6 @@ class FakeClient:
 
     async def post(self, url, **kwargs):
         self.calls.append((url, kwargs))
-        if url.endswith("/api/chat"):
-            return FakeResponse({
-                "message": {
-                    "content": "",
-                    "tool_calls": [{
-                        "function": {
-                            "name": "workspace.read_file",
-                            "arguments": {"path": "notes.txt"},
-                        }
-                    }],
-                }
-            })
         return FakeResponse({
             "id": "task-123",
             "status": "completed",
@@ -66,8 +54,15 @@ class FakeClient:
 
 
 class FakeLLM:
-    model = "llama3.2"
-    base_url = "http://ollama:11434"
+    async def handle_with_tools(self, request, tools):
+        self.tools = tools
+        return {
+            "content": "",
+            "tool_calls": [{
+                "name": "workspace.read_file",
+                "arguments": {"path": "notes.txt"},
+            }],
+        }
 
 
 class HostTaskOrchestratorTests(unittest.IsolatedAsyncioTestCase):
@@ -80,7 +75,7 @@ class HostTaskOrchestratorTests(unittest.IsolatedAsyncioTestCase):
         with patch("core.main_engine.task_orchestrator.httpx.AsyncClient", return_value=fake_client):
             result = await orchestrator.plan_and_submit(FakeLLM(), "Read notes.txt")
         self.assertEqual(result["status"], "completed")
-        self.assertEqual(len(fake_client.calls), 2)
+        self.assertEqual(len(fake_client.calls), 1)
         submitted = fake_client.calls[-1][1]["json"]
         self.assertEqual(submitted["steps"][0]["tool"], "workspace.read_file")
         self.assertEqual(submitted["steps"][0]["arguments"]["path"], "notes.txt")
@@ -98,17 +93,18 @@ class HostTaskOrchestratorTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("/v1/tasks", paths)
         self.assertIn("/v1/tasks/{task_id}", paths)
         self.assertIn("/v1/tasks/{task_id}/approve", paths)
+        self.assertIn("/v1/llm/providers", paths)
+        self.assertIn("/v1/llm/provider", paths)
+        self.assertIn("/v1/llm/test", paths)
 
     async def test_no_tool_call_returns_normal_answer(self):
-        class NoActionClient(FakeClient):
-            async def post(self, url, **kwargs):
-                if url.endswith("/api/chat"):
-                    return FakeResponse({"message": {"content": "Here is an explanation."}})
-                self.fail("Host Agent should not receive a task without tool calls")
+        class NoActionLLM:
+            async def handle_with_tools(self, request, tools):
+                return {"content": "Here is an explanation.", "tool_calls": []}
 
         orchestrator = HostTaskOrchestrator("http://host.docker.internal:8766", "x" * 40)
-        with patch("core.main_engine.task_orchestrator.httpx.AsyncClient", return_value=NoActionClient()):
-            result = await orchestrator.plan_and_submit(FakeLLM(), "Explain Docker")
+        with patch("core.main_engine.task_orchestrator.httpx.AsyncClient", return_value=FakeClient()):
+            result = await orchestrator.plan_and_submit(NoActionLLM(), "Explain Docker")
         self.assertEqual(result["status"], "no_action")
         self.assertEqual(result["response"], "Here is an explanation.")
 

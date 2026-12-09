@@ -24,7 +24,7 @@ class AssistantController:
     def __init__(self, engine_factory: Callable[[dict], Any], settings: dict | None = None) -> None:
         self._factory = engine_factory
         self.settings: dict[str, Any] = {
-            "mode": "hybrid", "model": "llama3.2", "lang": "ru", "wake": "ассистент", "tts": True,
+            "mode": "hybrid", "model": "llama3.2", "provider": "ollama", "base_url": "", "timeout": 120.0, "lang": "ru", "wake": "ассистент", "tts": True,
             **(settings or {}),
         }
         self.engine: Any = None
@@ -122,7 +122,7 @@ class AssistantController:
         """Загрузить модель в память Ollama заранее, чтобы первый ответ не ждал загрузки."""
         llm = getattr(self.engine, "llm_engine", None)
         base_url, model = getattr(llm, "base_url", None), getattr(llm, "model", None)
-        if not (base_url and model):
+        if not (base_url and model) or hasattr(llm, "provider"):
             return
         body = json.dumps({
             "model": model, "prompt": "", "stream": False, "keep_alive": "30m",
@@ -263,11 +263,11 @@ class AssistantController:
             if new["mode"] != old["mode"]:  
                 await asyncio.to_thread(self.engine.select_mode, new["mode"])
             self.settings = new
-            if new["lang"] != old["lang"]:
+            provider_changed = any(new.get(key) != old.get(key) for key in ("provider", "base_url"))
+            if new["lang"] != old["lang"] or provider_changed:
                 await self._reload()
-            else:
-                if new["model"] != old["model"] and hasattr(self.engine.llm_engine, "model"):
-                    self.engine.llm_engine.model = new["model"]
+            elif new["model"] != old["model"] and hasattr(self.engine.llm_engine, "model"):
+                self.engine.llm_engine.model = new["model"]
             self.publish("settings", **self.settings)
             return dict(self.settings)
 

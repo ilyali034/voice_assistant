@@ -277,8 +277,9 @@ class SettingsDialog(QDialog):
     def __init__(self, cfg: dict, parent=None) -> None:
         super().__init__(parent)
         self._lang0 = cfg["lang"]
+        self.test_after_save = False
         self.setWindowTitle(tr("settings"))
-        self.setMinimumWidth(380)
+        self.setMinimumWidth(520)
         form = QFormLayout(self)
         self.lang = QComboBox()
         for code, name in LANGS.items():
@@ -286,7 +287,27 @@ class SettingsDialog(QDialog):
         self.lang.setCurrentIndex(self.lang.findData(cfg["lang"]))
         self.city = QLineEdit(cfg["city"])
         self.wake = QLineEdit(cfg["wake"])
+        self.provider = QComboBox()
+        for provider_id, provider_label in (
+            ("ollama", "Ollama (local)"),
+            ("openai", "OpenAI"),
+            ("anthropic", "Anthropic"),
+            ("openrouter", "OpenRouter"),
+            ("deepseek", "DeepSeek"),
+            ("groq", "Groq"),
+            ("together", "Together AI"),
+            ("mistral", "Mistral"),
+            ("gemini", "Google Gemini"),
+            ("custom", "Custom OpenAI-compatible"),
+        ):
+            self.provider.addItem(provider_label, provider_id)
+        self.provider.setCurrentIndex(self.provider.findData(cfg.get("provider", "ollama")))
         self.model = QLineEdit(cfg["model"])
+        self.base_url = QLineEdit(cfg.get("base_url", ""))
+        self.base_url.setPlaceholderText("https://api.example.com/v1")
+        self.api_key = QLineEdit()
+        self.api_key.setEchoMode(QLineEdit.Password)
+        self.api_key.setPlaceholderText("Leave blank to keep the saved key")
         self.mode = QComboBox()
         self.mode.addItems(["hybrid", "llm", "actions"])
         self.mode.setCurrentText(cfg["mode"])
@@ -295,15 +316,25 @@ class SettingsDialog(QDialog):
         form.addRow(tr("s_lang"), self.lang)
         form.addRow(tr("s_city"), self.city)
         form.addRow(tr("s_wake"), self.wake)
+        form.addRow(tr("s_provider"), self.provider)
         form.addRow(tr("s_model"), self.model)
+        form.addRow("API base URL", self.base_url)
+        form.addRow("API key", self.api_key)
         form.addRow(tr("s_mode"), self.mode)
         form.addRow("", self.tts)
+        test_button = QPushButton("Save and test connection")
+        test_button.clicked.connect(self._accept_and_test)
+        form.addRow(test_button)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText(tr("save"))
         bb.button(QDialogButtonBox.Cancel).setText(tr("cancel"))
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         form.addRow(bb)
+
+    def _accept_and_test(self) -> None:
+        self.test_after_save = True
+        self.accept()
 
     def values(self) -> dict:
         lang = self.lang.currentData()
@@ -318,7 +349,10 @@ class SettingsDialog(QDialog):
             "lang": lang,
             "city": city or DEFAULTS[lang]["city"],
             "wake": wake or DEFAULTS[lang]["wake"],
+            "provider": self.provider.currentData(),
             "model": self.model.text().strip() or "llama3.2",
+            "base_url": self.base_url.text().strip(),
+            "api_key": self.api_key.text().strip(),
             "mode": self.mode.currentText(),
             "tts": self.tts.isChecked(),
         }
@@ -340,6 +374,8 @@ class MainWindow(QMainWindow):
             "city": str(self.qs.value("city", d["city"])),
             "wake": str(self.qs.value("wake", d["wake"])),
             "model": str(self.qs.value("model", "llama3.2")),
+            "provider": str(self.qs.value("provider", "ollama")),
+            "base_url": str(self.qs.value("base_url", "")),
             "mode": str(self.qs.value("mode", "hybrid")),
             "tts": self.qs.value("tts", True, type=bool),
         }
@@ -632,7 +668,7 @@ class MainWindow(QMainWindow):
 
     def apply_remote_settings(self, s: dict) -> None:
         old_lang = self.cfg["lang"]
-        self.cfg.update({k: s[k] for k in ("mode", "model", "lang", "wake", "tts") if k in s})
+        self.cfg.update({k: s[k] for k in ("mode", "model", "provider", "base_url", "lang", "wake", "tts") if k in s})
         for k, v in self.cfg.items():
             self.qs.setValue(k, v)
         self.b_tts.setChecked(self.cfg["tts"])
@@ -831,11 +867,22 @@ class MainWindow(QMainWindow):
         if not dlg.exec_():
             return
         old = dict(self.cfg)
-        self.cfg.update(dlg.values())
+        values = dlg.values()
+        api_key = values.pop("api_key", "")
+        self.cfg.update(values)
         for k, v in self.cfg.items():
             self.qs.setValue(k, v)
         self.b_tts.setChecked(self.cfg["tts"])
-        self.worker.submit("cfg", dict(self.cfg)) 
+        self.worker.submit("cfg", dict(self.cfg))
+        llm_patch = {
+            "provider": self.cfg["provider"],
+            "model": self.cfg["model"],
+            "base_url": self.cfg["base_url"],
+        }
+        if api_key:
+            llm_patch["api_key"] = api_key
+        llm_patch["test_connection"] = dlg.test_after_save
+        self.worker.submit("llm", llm_patch) 
         if old["lang"] != self.cfg["lang"]:
             set_lang(self.cfg["lang"])
             self.retranslate()
