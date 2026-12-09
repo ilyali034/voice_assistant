@@ -1,0 +1,66 @@
+name: voice-assistant
+
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: voice-assistant-ollama
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  ollama-init:
+    image: ollama/ollama:latest
+    container_name: voice-assistant-model-init
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      ASSISTANT_MODEL: ${ASSISTANT_MODEL:-llama3.2}
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["ollama pull \"$$ASSISTANT_MODEL\""]
+    restart: "no"
+
+  assistant-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: voice-assistant-api
+    restart: unless-stopped
+    depends_on:
+      ollama-init:
+        condition: service_completed_successfully
+    environment:
+      ASSISTANT_API_KEY: ${ASSISTANT_API_KEY:?Set ASSISTANT_API_KEY in .env}
+      ASSISTANT_HOST: 0.0.0.0
+      ASSISTANT_PORT: 8765
+      ASSISTANT_VOICE: "0"
+      ASSISTANT_MODE: llm
+      ASSISTANT_MODEL: ${ASSISTANT_MODEL:-llama3.2}
+      ASSISTANT_LANGUAGE: ${ASSISTANT_LANGUAGE:-ru}
+      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_TIMEOUT_S: ${OLLAMA_TIMEOUT_S:-180}
+    ports:
+      - "127.0.0.1:${ASSISTANT_PORT:-8765}:8765"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/health', timeout=3).read()"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  ollama_data:
