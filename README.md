@@ -115,7 +115,7 @@ Choose a model by changing `ASSISTANT_MODEL` in `.env`. The default is `llama3.2
 docker compose up -d --build
 ```
 
-Compose starts Ollama, waits for it to become healthy, downloads the configured model, and then starts the API.
+Compose starts Ollama and waits for it to become healthy. It downloads the configured model only when `ASSISTANT_LLM_PROVIDER=ollama`; cloud-provider deployments skip the model download.
 
 Check service status and logs:
 
