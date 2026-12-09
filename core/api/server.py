@@ -22,6 +22,7 @@ from ..main_engine.assistant_service import AssistantService
 from ..main_engine.llm.ollama_engine import OllamaResponseEngine
 from .app import create_app
 from .controller import DEFAULT_WAKE, AssistantController
+from ..main_engine.task_orchestrator import HostTaskOrchestrator
 
 
 class TextEngine:
@@ -73,7 +74,16 @@ def create_server_app(api_key: str | None = None) -> FastAPI:
             "wake": os.environ.get("ASSISTANT_WAKE", DEFAULT_WAKE.get(lang, "ассистент")),
         },
     )
-    return create_app(None, resolved_api_key, controller)
+    host_agent_url = os.environ.get("ASSISTANT_HOST_AGENT_URL", "").strip()
+    host_agent_token = os.environ.get("ASSISTANT_HOST_AGENT_TOKEN", "").strip()
+    task_orchestrator = None
+    if host_agent_url and len(host_agent_token) >= 32:
+        task_orchestrator = HostTaskOrchestrator(
+            host_agent_url=host_agent_url,
+            host_agent_token=host_agent_token,
+            timeout=float(os.environ.get("ASSISTANT_HOST_AGENT_TIMEOUT_S", "60")),
+        )
+    return create_app(None, resolved_api_key, controller, task_orchestrator)
 
 
 def main() -> None:
