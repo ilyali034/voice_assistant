@@ -28,4 +28,4 @@ jobs:
         run: python -m compileall -q core tests
       - name: Run focused unit tests
         run: |
-          python -m pytest -q tests/test_task_engine.py tests/test_task_orchestrator.py tests/test_action_engine.py tests/test_windows_tool_pack.py tests/test_llm_providers.py tests/test_llm_provider_config.py
+          python -m pytest -q tests/test_task_engine.py tests/test_task_orchestrator.py tests/test_action_engine.py tests/test_windows_tool_pack.py tests/test_llm_providers.py tests/test_llm_provider_config.py tests/test_anthropic_provider.py
