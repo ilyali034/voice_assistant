@@ -95,7 +95,7 @@ def build_response_engine(settings: dict[str, Any]):
         raise ValueError(f"Unsupported LLM provider: {provider}")
     base_url = str(settings.get("base_url") or preset["base_url"])
     api_key = get_provider_api_key(provider)
-    if not api_key:
+    if not api_key and provider != "custom":
         raise ValueError(f"No API key configured for provider '{provider}'. Add it in LLM settings.")
     if provider == "anthropic":
         return AnthropicResponseEngine(
