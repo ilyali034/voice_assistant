@@ -50,8 +50,6 @@ services:
       OLLAMA_TIMEOUT_S: ${OLLAMA_TIMEOUT_S:-180}
     ports:
       - "127.0.0.1:${ASSISTANT_PORT:-8765}:8765"
-    volumes:
-      - assistant_data:/app/data
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/health', timeout=3).read()"]
       interval: 20s
@@ -66,4 +64,3 @@ services:
 
 volumes:
   ollama_data:
-  assistant_data:
