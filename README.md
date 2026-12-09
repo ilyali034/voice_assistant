@@ -351,9 +351,9 @@ The first structured task-execution layer is available as an experimental compon
 | `workspace.list_files` | List up to 200 entries in a directory | Allowed |
 | `workspace.read_file` | Read UTF-8 text files up to 1 MB | Allowed |
 | `workspace.create_directory` | Create a directory | Allowed |
-| `workspace.write_file` | Create or replace a UTF-8 text file | Requires explicit approval |
+| `workspace.write_file` | Create or replace a UTF-8 text file | Requires explicit approval |\n| `windows.launch_app` | Launch an app configured in `apps.yaml` | Allowlist only; Windows only |\n| `windows.open_url` | Open an HTTP(S) URL in the default browser | URL validation |\n| `windows.search_web` | Search with the configured search engine | Query length limited |\n| `windows.list_processes` | List up to 100 allowlisted process names | Read-only |\n| `windows.terminate_process` | Request termination by configured process alias | Requires explicit approval |
 
-All paths are resolved beneath `ASSISTANT_WORKSPACE`. Absolute paths and path traversal are rejected. File writes are limited to 500,000 characters. The agent does not expose an arbitrary shell or PowerShell tool.
+All paths are resolved beneath `ASSISTANT_WORKSPACE`. Absolute paths and path traversal are rejected. File writes are limited to 500,000 characters. Windows application aliases and process names are loaded from the existing `core/cfgs/assistant/apps.yaml` and `processes.yaml` allowlists. URL opening accepts only HTTP(S) addresses; it does not fetch the URL from the Host Agent. Process listing is filtered to configured executable names. Process termination always pauses for explicit approval. The agent does not expose an arbitrary shell or PowerShell tool.
 
 ### Start the Windows Host Agent
 
@@ -457,7 +457,7 @@ Task state is still held in Host Agent process memory; the JSONL audit log is pe
 The project supports local LLM chat, a desktop voice loop, deterministic desktop actions and an experimental structured task executor. The new Host Agent is a separate native process with a workspace sandbox and approval gates. The following capabilities remain future work:
 
 - Richer Ollama tool-calling plans with dependency-aware scheduling and recovery.
-- Windows application launching and browser automation as registered Host Agent tools.
+- Browser automation (Playwright) and richer app interaction beyond allowlisted application launch and browser URL opening.
 - Persistent task state, cancellation, retries and post-action verification.
 - End-to-end tests for Docker-to-host networking, voice and desktop workflows.
 - More complete observability, structured logs and configurable retention.
