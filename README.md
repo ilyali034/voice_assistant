@@ -328,6 +328,8 @@ core/
     database/                 SQLite persistence
   cfgs/                      Runtime and action configuration
   config_manager.py          Modular YAML configuration loader
+  host_agent/                Local authenticated host executor
+  main_engine/task_engine.py Structured task execution and approvals
 
 tests/                       Unit tests
 Dockerfile                   Headless backend image
@@ -404,14 +406,16 @@ Task state is currently held in process memory; the JSONL audit log is stored un
 
 ## Current limitations and roadmap
 
-The project already supports local LLM chat, a desktop voice loop and a small set of deterministic desktop actions. The following capabilities should be treated as future work rather than existing features:
+The project supports local LLM chat, a desktop voice loop, deterministic desktop actions and an experimental structured task executor. The new Host Agent is a separate native process with a workspace sandbox and approval gates. The following capabilities remain future work:
 
-- LLM tool-calling with structured tool schemas and validated arguments.
-- Multi-step task planning, execution tracking, retries and result verification.
-- A permission/approval layer for file changes and consequential actions.
-- A secure host-side desktop agent so a containerized orchestrator can request Windows actions without running inside the host OS.
-- Integration and end-to-end tests for Docker, API, voice and desktop actions.
+- Ollama tool-calling and automatic natural-language-to-plan generation.
+- Connecting the Docker orchestrator to the Windows Host Agent through a secured host bridge.
+- Windows application launching and browser automation as registered Host Agent tools.
+- Persistent task state, cancellation, retries and post-action verification.
+- End-to-end tests for Docker-to-host networking, voice and desktop workflows.
 - More complete observability, structured logs and configurable retention.
+
+The task executor and Host Agent are experimental and are not yet wired into the main chat request pipeline.
 
 Contributions and focused bug reports are welcome.
 
