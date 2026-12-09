@@ -156,9 +156,7 @@ def create_app(
                     try:
                         item = await asyncio.wait_for(queue.get(), SSE_PING_S)
                     except asyncio.TimeoutError:
-                        yield ": ping
-
-"
+                        yield ": ping\n\n"
                         continue
                     if item is None:
                         return
