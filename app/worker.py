@@ -113,10 +113,21 @@ class Worker(QThread):
                 r.raise_for_status()
             elif kind == "llm":
                 patch = dict(cmd[1])
+                test_connection = bool(patch.pop("test_connection", False))
                 if not patch.get("api_key"):
                     patch.pop("api_key", None)
                 r = await self._client.put("/v1/llm/provider", json=patch)
                 r.raise_for_status()
+                if test_connection:
+                    test_payload = {
+                        "provider": patch["provider"],
+                        "model": patch["model"],
+                        "base_url": patch.get("base_url") or None,
+                    }
+                    tested = await self._client.post("/v1/llm/test", json=test_payload)
+                    tested.raise_for_status()
+                    result = tested.json()
+                    self.message.emit("assistant", f"LLM connection successful: {result.get('provider')} / {result.get('model')}")
             elif kind == "llm_test":
                 r = await self._client.post("/v1/llm/test", json=cmd[1])
                 r.raise_for_status()
