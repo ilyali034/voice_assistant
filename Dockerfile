@@ -12,7 +12,7 @@ WORKDIR /app
 # intentionally excluded: the container runs in headless text mode.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
-        build-essential \
+        libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements-server.txt ./requirements-server.txt
