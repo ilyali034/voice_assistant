@@ -292,6 +292,9 @@ All `/v1/*` routes require `Authorization: Bearer <key>`. `/health` is public.
 | `GET` | `/v1/stats` | Backend host resource statistics |
 | `PUT` | `/v1/settings` | Update runtime settings |
 | `POST` | `/v1/requests` | Send a text request |
+| `POST` | `/v1/tasks` | Ask Ollama to plan and submit a host task (requires Host Agent configuration) |
+| `GET` | `/v1/tasks/{task_id}` | Retrieve host task status |
+| `POST` | `/v1/tasks/{task_id}/approve` | Approve a pending step |
 | `GET` | `/v1/history` | Recent conversation history |
 | `POST` | `/v1/voice/listen` | Start or stop wake-word listening (full mode only) |
 
@@ -400,22 +403,66 @@ Invoke-RestMethod "http://127.0.0.1:8766/v1/tasks/$($task.id)/approve" -Method P
 
 Task state is currently held in process memory; the JSONL audit log is stored under the workspace's `.assistant` directory by default. Restarting the host agent clears in-memory task state.
 
-**Docker integration status:** the host agent is currently a separately launched Windows service. The existing Docker API does not yet generate plans or call the host agent. For Docker Desktop networking, a future bridge can use `host.docker.internal`; the host agent must then listen on a host-reachable interface and Windows Firewall must restrict access to the Docker network. Do not expose port 8766 to a public or untrusted network.
+**Docker bridge:** the API container can now connect to the native Windows Host Agent through `host.docker.internal:8766`. The bridge uses a dedicated Bearer token (`ASSISTANT_HOST_AGENT_TOKEN`) separate from the public-facing API key. Start the Docker Compose stack first so its network exists, then configure the Windows Host Agent to listen on `0.0.0.0` and restrict inbound TCP/8766 in Windows Firewall to the Compose network subnet. Never expose this port to the public internet or an untrusted LAN.
 
-**LLM planning status:** this release executes validated structured plans supplied to the Host Agent. Ollama tool-calling and automatic natural-language-to-plan generation are the next integration step; they are not yet claimed as implemented.
+Find the Compose subnet after starting Docker:
+
+```powershell
+$dockerSubnet = docker network inspect voice-assistant_default --format '{{(index .IPAM.Config 0).Subnet}}'
+$dockerSubnet
+New-NetFirewallRule -DisplayName "Voice Assistant Host Agent (Docker)" -Direction Inbound -Protocol TCP -LocalPort 8766 -Action Allow -RemoteAddress $dockerSubnet
+```
+
+If you previously created a broader firewall allow rule for port 8766, remove it and keep only the Docker-subnet-scoped rule.
+
+### Connect Ollama planning to the Host Agent
+
+1. Generate a dedicated token and put it in the root `.env` file as `ASSISTANT_HOST_AGENT_TOKEN`. Use the same token in the PowerShell session that starts the Host Agent.
+2. Keep `ASSISTANT_HOST_AGENT_URL=http://host.docker.internal:8766` in `.env`.
+3. Start the Docker stack: `docker compose up -d --build`.
+4. Start the Windows Host Agent in PowerShell:
+
+   ```powershell
+   $env:ASSISTANT_HOST_AGENT_TOKEN = "THE_SAME_LONG_RANDOM_TOKEN"
+   $env:ASSISTANT_WORKSPACE = "$HOME\VoiceAssistantWorkspace"
+   $env:ASSISTANT_HOST_AGENT_HOST = "0.0.0.0"
+   $env:ASSISTANT_HOST_AGENT_PORT = "8766"
+   python -m core.host_agent.server
+   ```
+
+5. Send a task request to the Docker API:
+
+   ```powershell
+   $headers = @{ Authorization = "Bearer YOUR_API_KEY" }
+   $body = @{ request = "Создай в рабочей папке каталог demo и файл README.md с кратким описанием проекта." } | ConvertTo-Json
+   $task = Invoke-RestMethod http://127.0.0.1:8765/v1/tasks -Method Post -Headers $headers -ContentType "application/json" -Body $body
+   $task
+   ```
+
+6. If the task pauses with `awaiting_approval`, inspect its steps and approve the exact pending step:
+
+   ```powershell
+   $taskId = $task.task.id
+   $stepId = ($task.task.steps | Where-Object status -eq "awaiting_approval" | Select-Object -First 1).id
+   $approval = @{ step_id = $stepId } | ConvertTo-Json
+   Invoke-RestMethod "http://127.0.0.1:8765/v1/tasks/$taskId/approve" -Method Post -Headers $headers -ContentType "application/json" -Body $approval
+   ```
+
+The model can only select tools published by the Host Agent. The Host Agent validates the generated plan again; it does not trust the model's arguments. File writes pause for explicit approval. If the model does not return a tool call, the API returns its ordinary text response with `status=no_action`.
+
+Task state is still held in Host Agent process memory; the JSONL audit log is persisted under the workspace's `.assistant` directory.
 
 ## Current limitations and roadmap
 
 The project supports local LLM chat, a desktop voice loop, deterministic desktop actions and an experimental structured task executor. The new Host Agent is a separate native process with a workspace sandbox and approval gates. The following capabilities remain future work:
 
-- Ollama tool-calling and automatic natural-language-to-plan generation.
-- Connecting the Docker orchestrator to the Windows Host Agent through a secured host bridge.
+- Richer Ollama tool-calling plans with dependency-aware scheduling and recovery.
 - Windows application launching and browser automation as registered Host Agent tools.
 - Persistent task state, cancellation, retries and post-action verification.
 - End-to-end tests for Docker-to-host networking, voice and desktop workflows.
 - More complete observability, structured logs and configurable retention.
 
-The task executor and Host Agent are experimental and are not yet wired into the main chat request pipeline.
+The task executor is exposed through the dedicated authenticated `/v1/tasks` API. It is not yet automatically invoked by ordinary `/v1/requests` chat messages. The Docker-to-host bridge is experimental and must be configured with a dedicated token and a restricted Windows Firewall rule.
 
 Contributions and focused bug reports are welcome.
 
