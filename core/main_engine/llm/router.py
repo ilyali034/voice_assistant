@@ -65,7 +65,15 @@ class RoutedResponseEngine:
     def _retryable(exc: Exception) -> bool:
         if isinstance(exc, ProviderError):
             return bool(getattr(exc, "retryable", False))
-        return isinstance(exc, (httpx.TimeoutException, httpx.NetworkError, TimeoutError, ConnectionError))
+        if isinstance(exc, (httpx.TimeoutException, httpx.NetworkError, TimeoutError, ConnectionError)):
+            return True
+        if isinstance(exc, RuntimeError):
+            message = str(exc).casefold()
+            return any(marker in message for marker in (
+                "timed out", "timeout", "connection refused", "could not connect",
+                "temporarily unavailable", "http 5", "model not found", "could not pull ollama model",
+            ))
+        return False
 
     async def _invoke(self, role: str, method: str, *args):
         configs = self._config_for(role)
