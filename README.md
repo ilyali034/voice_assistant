@@ -624,6 +624,8 @@ curl -X PUT http://127.0.0.1:8765/v1/llm/routing \
   }'
 ```
 
+Routing settings are persisted as non-secret JSON in the per-user config directory (`%APPDATA%/voice-assistant` on Windows or `$XDG_CONFIG_HOME/voice-assistant` on Linux). Set `ASSISTANT_CONFIG_DIR` to override the directory; for Docker, mount this directory if routing must survive container recreation.
+
 At most three fallback entries are accepted. A fallback is attempted only for transient connection/time-out failures and provider responses such as HTTP 408, 409, 425, 429 or 5xx, plus HTTP 404 responses that explicitly report a missing model. Authentication failures, invalid requests and other non-transient errors are returned immediately. The router retries only the model request; it does not replay Host Agent actions. Tool plans are submitted once and remain subject to the Host Agent's validation and approval gates.
 
 Named profiles can be removed with `DELETE /v1/llm/profiles/{provider}/{profile_id}`. The built-in `default` profile cannot be deleted. The existing `DELETE /v1/llm/provider/{provider}/key` endpoint removes the default profile's key.
