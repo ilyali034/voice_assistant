@@ -107,6 +107,17 @@ def delete_provider_api_key(provider: str, profile_id: str = "default") -> None:
         raise RuntimeError("Could not remove the API key from the credential store") from exc
 
 
+def delete_provider_profile(provider: str, profile_id: str) -> None:
+    if profile_id == "default":
+        raise ValueError("The default profile cannot be deleted; remove or replace its key instead")
+    delete_provider_api_key(provider, profile_id)
+    profiles = [p for p in list_provider_profiles(provider) if p["id"] != profile_id]
+    try:
+        keyring.set_password(KEYRING_SERVICE, f"profiles:{provider}", json.dumps(profiles))
+    except Exception as exc:
+        raise RuntimeError("Could not update provider profile metadata") from exc
+
+
 def provider_connection_status(provider: str, profile_id: str = "default") -> dict[str, Any]:
     configured = bool(get_provider_api_key(provider, profile_id))
     return {
