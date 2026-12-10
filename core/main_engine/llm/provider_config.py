@@ -56,6 +56,7 @@ def list_provider_profiles(provider: str) -> list[dict[str, str]]:
 
 
 def save_provider_profile(provider: str, profile_id: str, api_key: str, label: str | None = None) -> None:
+    profile_id = profile_id.strip().lower()
     account = _profile_account(provider, profile_id)
     value = api_key.strip()
     if not value:
@@ -108,6 +109,7 @@ def delete_provider_api_key(provider: str, profile_id: str = "default") -> None:
 
 
 def delete_provider_profile(provider: str, profile_id: str) -> None:
+    profile_id = profile_id.strip().lower()
     if profile_id == "default":
         raise ValueError("The default profile cannot be deleted; remove or replace its key instead")
     delete_provider_api_key(provider, profile_id)
