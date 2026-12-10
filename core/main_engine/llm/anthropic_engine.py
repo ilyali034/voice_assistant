@@ -75,7 +75,7 @@ class AnthropicResponseEngine:
                 raise ProviderError("Anthropic authentication failed. Check the API key.") from exc
             raise ProviderError(
                 f"Anthropic returned HTTP {exc.response.status_code}: {exc.response.text[:500]}",
-                retryable=exc.response.status_code in {408, 409, 425, 429} or exc.response.status_code >= 500,
+                retryable=(exc.response.status_code in {408, 409, 425, 429} or exc.response.status_code >= 500 or (exc.response.status_code == 404 and ("model" in exc.response.text.lower() or "not found" in exc.response.text.lower()))),
             ) from exc
         except httpx.HTTPError as exc:
             raise ProviderError(f"Could not connect to Anthropic: {exc}", retryable=True) from exc
