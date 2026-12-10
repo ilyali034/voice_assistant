@@ -27,6 +27,19 @@ class ProviderConfigTests(unittest.TestCase):
         ):
             self.assertEqual(provider_config.get_provider_api_key("openai"), "environment")
 
+
+    def test_named_profile_uses_separate_keyring_account(self):
+        with patch.object(provider_config.keyring, "set_password") as save, patch.object(
+            provider_config, "list_provider_profiles", return_value=[]
+        ):
+            provider_config.save_provider_profile("openai", "work", "secret", "Work account")
+        self.assertEqual(save.call_args_list[0].args, (provider_config.KEYRING_SERVICE, "openai:work", "secret"))
+        self.assertEqual(save.call_args_list[1].args[1], "profiles:openai")
+
+    def test_profile_identifier_is_validated(self):
+        with self.assertRaises(ValueError):
+            provider_config.save_provider_profile("openai", "../bad", "secret")
+
     def test_provider_catalog_has_custom_endpoint(self):
         ids = {item["id"] for item in provider_config.list_provider_presets()}
         self.assertIn("custom", ids)
