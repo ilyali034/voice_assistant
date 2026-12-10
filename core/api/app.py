@@ -239,7 +239,10 @@ def create_app(
             raise HTTPException(status_code=422, detail="A base URL is required for a custom provider")
         if provider != "ollama" and payload.api_key is not None:
             try:
-                save_provider_api_key(provider, payload.api_key, payload.profile_id)
+                if payload.profile_id == "default":
+                    save_provider_api_key(provider, payload.api_key, payload.profile_id)
+                else:
+                    save_provider_profile(provider, payload.profile_id, payload.api_key)
             except (ValueError, RuntimeError) as error:
                 raise HTTPException(status_code=422, detail=str(error)) from error
         if provider not in {"ollama", "custom"} and not get_provider_api_key(provider, payload.profile_id):
@@ -274,7 +277,7 @@ def create_app(
     async def llm_profiles() -> dict:
         return {
             "profiles": {
-                provider: [{"id": "default", "label": "Default"}, *list_provider_profiles(provider)]
+                provider: [{"id": "default", "label": "Default"}, *[p for p in list_provider_profiles(provider) if p["id"] != "default"]]
                 for provider in PROVIDER_PRESETS
             }
         }
