@@ -16,6 +16,10 @@ from ..prompt_manager import PromptManager
 class ProviderError(RuntimeError):
     """Raised when an LLM provider cannot complete a request."""
 
+    def __init__(self, message: str, *, retryable: bool = False):
+        super().__init__(message)
+        self.retryable = retryable
+
 
 class OpenAICompatibleResponseEngine:
     def __init__(
@@ -89,10 +93,11 @@ class OpenAICompatibleResponseEngine:
             if exc.response.status_code in {401, 403}:
                 raise ProviderError("Provider authentication failed. Check the API key.") from exc
             raise ProviderError(
-                f"Provider returned HTTP {exc.response.status_code}: {detail}"
+                f"Provider returned HTTP {exc.response.status_code}: {detail}",
+                retryable=(exc.response.status_code in {408, 409, 425, 429} or exc.response.status_code >= 500 or (exc.response.status_code == 404 and ("model" in detail.lower() or "not found" in detail.lower()))),
             ) from exc
         except httpx.HTTPError as exc:
-            raise ProviderError(f"Could not connect to LLM provider '{self.provider}': {exc}") from exc
+            raise ProviderError(f"Could not connect to LLM provider '{self.provider}': {exc}", retryable=True) from exc
         except ValueError as exc:
             raise ProviderError("Provider returned invalid JSON") from exc
 

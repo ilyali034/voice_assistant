@@ -123,6 +123,7 @@ class Worker(QThread):
                         "provider": patch["provider"],
                         "model": patch["model"],
                         "base_url": patch.get("base_url") or None,
+                        "profile_id": patch.get("profile_id", "default"),
                     }
                     tested = await self._client.post("/v1/llm/test", json=test_payload)
                     tested.raise_for_status()

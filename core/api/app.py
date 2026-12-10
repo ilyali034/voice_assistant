@@ -3,6 +3,7 @@ import asyncio
 import hmac
 import json
 import logging
+import re
 import shutil
 import time
 from contextlib import asynccontextmanager
@@ -19,7 +20,9 @@ from .controller import AssistantController, NotReadyError, VoiceUnavailableErro
 from ..main_engine.task_orchestrator import HostTaskOrchestrator, TaskOrchestrationError
 from ..main_engine.llm.provider_config import (
     PROVIDER_PRESETS, delete_provider_api_key, get_provider_api_key,
-    list_provider_presets, provider_connection_status, save_provider_api_key,
+    list_provider_presets, list_provider_profiles, provider_connection_status,
+    save_provider_api_key, save_provider_profile, delete_provider_profile,
+    save_llm_routing_config,
 )
 from ..main_engine.llm.provider_engine import ProviderError
 
@@ -62,12 +65,24 @@ class LLMProviderPatch(BaseModel):
     base_url: str | None = Field(default=None, max_length=500)
     api_key: str | None = Field(default=None, min_length=1, max_length=4096)
     timeout: float = Field(default=120.0, ge=5.0, le=600.0)
+    profile_id: str = Field(default="default", min_length=1, max_length=40)
+
+
+class LLMProfileRequest(BaseModel):
+    api_key: str = Field(min_length=1, max_length=4096)
+    label: str | None = Field(default=None, max_length=80)
+
+
+class LLMRoutingPatch(BaseModel):
+    routes: dict[str, dict[str, str]] = Field(default_factory=dict)
+    fallbacks: list[dict[str, str]] = Field(default_factory=list, max_length=3)
 
 
 class LLMProviderTestRequest(BaseModel):
     provider: str = Field(min_length=1, max_length=40)
     model: str = Field(min_length=1, max_length=160)
     base_url: str | None = Field(default=None, max_length=500)
+    profile_id: str = Field(default="default", min_length=1, max_length=40)
 
 
 def _sse(event: str, data: dict) -> str:
@@ -226,10 +241,13 @@ def create_app(
             raise HTTPException(status_code=422, detail="A base URL is required for a custom provider")
         if provider != "ollama" and payload.api_key is not None:
             try:
-                save_provider_api_key(provider, payload.api_key)
+                if payload.profile_id == "default":
+                    save_provider_api_key(provider, payload.api_key, payload.profile_id)
+                else:
+                    save_provider_profile(provider, payload.profile_id, payload.api_key)
             except (ValueError, RuntimeError) as error:
                 raise HTTPException(status_code=422, detail=str(error)) from error
-        if provider not in {"ollama", "custom"} and not get_provider_api_key(provider):
+        if provider not in {"ollama", "custom"} and not get_provider_api_key(provider, payload.profile_id):
             raise HTTPException(status_code=422, detail="Add an API key before selecting this provider")
         previous = dict(ctl.settings)
         patch = {
@@ -237,6 +255,7 @@ def create_app(
             "model": payload.model,
             "base_url": payload.base_url or "",
             "timeout": payload.timeout,
+            "profile_id": payload.profile_id,
         }
         try:
             result = await ctl.update_settings(patch)
@@ -256,6 +275,81 @@ def create_app(
         except (ValueError, RuntimeError) as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
 
+    @app.get("/v1/llm/profiles", dependencies=auth)
+    async def llm_profiles() -> dict:
+        return {
+            "profiles": {
+                provider: [{"id": "default", "label": "Default"}, *[p for p in list_provider_profiles(provider) if p["id"] != "default"]]
+                for provider in PROVIDER_PRESETS
+            }
+        }
+
+    @app.put("/v1/llm/profiles/{provider}/{profile_id}", dependencies=auth)
+    async def put_llm_profile(provider: str, profile_id: str, payload: LLMProfileRequest) -> dict:
+        provider = provider.casefold()
+        if provider not in PROVIDER_PRESETS:
+            raise HTTPException(status_code=404, detail="Unknown provider")
+        try:
+            save_provider_profile(provider, profile_id, payload.api_key, payload.label)
+        except (ValueError, RuntimeError) as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        return {"provider": provider, "profile_id": profile_id, "saved": True}
+
+    @app.delete("/v1/llm/profiles/{provider}/{profile_id}", dependencies=auth)
+    async def remove_llm_profile(provider: str, profile_id: str) -> dict:
+        provider = provider.casefold()
+        if provider not in PROVIDER_PRESETS:
+            raise HTTPException(status_code=404, detail="Unknown provider")
+        try:
+            delete_provider_profile(provider, profile_id)
+        except (ValueError, RuntimeError) as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        return {"provider": provider, "profile_id": profile_id, "deleted": True}
+
+    @app.put("/v1/llm/routing", dependencies=auth)
+    async def put_llm_routing(payload: LLMRoutingPatch) -> dict:
+        ctl = need_controller()
+        valid_roles = {"chat", "code", "planner"}
+        def validate_config(item: dict, allow_role: bool = False) -> dict:
+            allowed = {"provider", "model", "base_url", "profile_id"}
+            if allow_role:
+                allowed.add("role")
+            if set(item) - allowed:
+                raise HTTPException(status_code=422, detail="Unknown LLM routing fields")
+            provider = str(item.get("provider", "")).casefold()
+            model = str(item.get("model", "")).strip()
+            if provider not in {"ollama", *PROVIDER_PRESETS.keys()} or not model or len(model) > 160:
+                raise HTTPException(status_code=422, detail="Each route requires a supported provider and model (max 160 chars)")
+            profile_id = str(item.get("profile_id", "default"))
+            if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}", profile_id):
+                raise HTTPException(status_code=422, detail="Profile ID must contain 1-40 letters, digits, '_' or '-'")
+            if provider not in {"ollama", "custom"}:
+                try:
+                    configured_key = get_provider_api_key(provider, profile_id)
+                except ValueError as error:
+                    raise HTTPException(status_code=422, detail=str(error)) from error
+                if not configured_key:
+                    raise HTTPException(status_code=422, detail=f"No API key configured for {provider}/{profile_id}")
+            normalized = {"provider": provider, "model": model}
+            for key in ("base_url", "profile_id", "role"):
+                if key in item:
+                    normalized[key] = str(item[key]).strip()
+            return normalized
+        routes = {}
+        for role, config in payload.routes.items():
+            if role not in valid_roles:
+                raise HTTPException(status_code=422, detail=f"Unknown LLM role: {role}")
+            routes[role] = validate_config(config)
+        fallbacks = [validate_config(item, allow_role=True) for item in payload.fallbacks]
+        if any(item.get("role") not in (None, *valid_roles) for item in fallbacks):
+            raise HTTPException(status_code=422, detail="Fallback role must be chat, code, or planner")
+        try:
+            await ctl.update_settings({"llm_routes": routes, "llm_fallbacks": fallbacks})
+            save_llm_routing_config(routes, fallbacks)
+        except (NotReadyError, ValueError) as error:
+            raise HTTPException(status_code=503, detail=str(error)) from error
+        return {"routes": routes, "fallbacks": fallbacks, "ready": ctl.ready}
+
     @app.post("/v1/llm/test", dependencies=auth)
     async def test_llm_provider(payload: LLMProviderTestRequest) -> dict:
         ctl = need_controller()
@@ -269,6 +363,7 @@ def create_app(
                 "provider": provider,
                 "model": payload.model,
                 "base_url": payload.base_url or "",
+                "profile_id": payload.profile_id,
             })
             answer = await engine.handle("Reply with OK.", web_search=False)
             return {"ok": bool(answer.strip()), "provider": provider, "model": payload.model}

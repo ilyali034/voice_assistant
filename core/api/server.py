@@ -19,7 +19,8 @@ import uvicorn
 from fastapi import FastAPI
 
 from ..main_engine.assistant_service import AssistantService
-from ..main_engine.llm.provider_config import build_response_engine
+from ..main_engine.llm.router import RoutedResponseEngine
+from ..main_engine.llm.provider_config import load_llm_routing_config
 from .app import create_app
 from .controller import DEFAULT_WAKE, AssistantController
 from ..main_engine.task_orchestrator import HostTaskOrchestrator
@@ -28,7 +29,7 @@ from ..main_engine.task_orchestrator import HostTaskOrchestrator
 class TextEngine:
 
     def __init__(self, cfg: dict) -> None:
-        self.llm_engine = build_response_engine(cfg)
+        self.llm_engine = RoutedResponseEngine(cfg)
         self.service = AssistantService({"llm": self.llm_engine}, assistant_mode="llm")
 
     def select_mode(self, mode: str) -> None:
@@ -50,7 +51,7 @@ def _full_engine(cfg: dict):
         llm_model=cfg["model"],
         ollama_url=os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434"),
         ollama_timeout=float(os.environ.get("OLLAMA_TIMEOUT_S", "120")),
-        llm_engine=build_response_engine(cfg),
+        llm_engine=RoutedResponseEngine(cfg),
     )
 
 
@@ -71,6 +72,7 @@ def create_server_app(api_key: str | None = None) -> FastAPI:
             "timeout": float(os.environ.get("ASSISTANT_LLM_TIMEOUT_S", "120")),
             "lang": lang,
             "wake": os.environ.get("ASSISTANT_WAKE", DEFAULT_WAKE.get(lang, "ассистент")),
+            **load_llm_routing_config(),
         },
     )
     host_agent_url = os.environ.get("ASSISTANT_HOST_AGENT_URL", "").strip()

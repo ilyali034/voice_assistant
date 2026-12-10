@@ -118,7 +118,7 @@ class AssistentEngine:
         selected_mode = mode or self.service.assistant_mode
         if selected_mode not in {"hybrid", "llm"}:
             return False
-        if not isinstance(self.llm_engine, OllamaResponseEngine):
+        if not isinstance(self.llm_engine, OllamaResponseEngine) and getattr(self.llm_engine, "provider", None) != "ollama":
             return False
         parsed_url = self.llm_engine.base_url.lower()
         return "localhost" in parsed_url or "127.0.0.1" in parsed_url or "0.0.0.0" in parsed_url

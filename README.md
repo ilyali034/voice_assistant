@@ -289,8 +289,9 @@ Anthropic uses its native Messages API adapter; its tool-use blocks are normaliz
 2. Select the provider.
 3. Enter the exact model ID from that provider's dashboard.
 4. For a custom endpoint, enter its base URL (for example, `http://127.0.0.1:1234/v1`). Local custom endpoints may be used without an API key.
-5. Paste your API key. The key field is write-only; leave it empty to keep the previously stored key.
-6. Save the settings. The assistant rebuilds the active LLM engine using the selected provider.
+5. Enter a credential profile ID (for example, `default`, `work` or `personal`). The ID separates keys for the same provider.
+6. Paste the API key for that profile. The key field is write-only; leave it empty to keep the previously stored key.
+7. Save the settings. The assistant rebuilds the active LLM engine using the selected provider.
 
 On Windows, API keys are stored in the operating system credential store through Python Keyring. They are not written to `QSettings`, the YAML configuration, chat history or the repository. The API never returns the key. Protect the local API with `ASSISTANT_API_KEY` and do not expose it directly to the public internet.
 
@@ -572,3 +573,59 @@ Contributions and focused bug reports are welcome.
 **Built for local-first AI experimentation.**
 
 </div>
+
+
+### Multiple credential profiles, task routing and fallback
+
+The backend supports multiple API-key profiles per provider. Profiles are stored in the operating-system credential store; only their IDs and display labels are listed by the API. The default profile remains available for backward compatibility.
+
+Create a named profile (the key is never returned by the API):
+
+```bash
+curl -X PUT http://127.0.0.1:8765/v1/llm/profiles/openai/work \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"label":"Work account","api_key":"YOUR_OPENAI_KEY"}'
+```
+
+List profile IDs and labels:
+
+```bash
+curl http://127.0.0.1:8765/v1/llm/profiles \
+  -H "Authorization: Bearer YOUR_API_KEY"
+```
+
+Select a profile when configuring the active provider:
+
+```bash
+curl -X PUT http://127.0.0.1:8765/v1/llm/provider \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"provider":"openai","model":"gpt-4.1-mini","profile_id":"work"}'
+```
+
+Configure separate models for chat, code and task planning. Omitted roles use the default provider/model. The planner route is used for Host Agent tool calls:
+
+```bash
+curl -X PUT http://127.0.0.1:8765/v1/llm/routing \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "routes": {
+      "chat": {"provider":"ollama","model":"qwen2.5:3b"},
+      "code": {"provider":"openai","model":"gpt-4.1-mini","profile_id":"work"},
+      "planner": {"provider":"anthropic","model":"claude-sonnet-4-20250514"}
+    },
+    "fallbacks": [
+      {"role":"chat","provider":"openrouter","model":"qwen/qwen-2.5-7b-instruct"},
+      {"role":"code","provider":"deepseek","model":"deepseek-chat","profile_id":"default"},
+      {"role":"planner","provider":"openai","model":"gpt-4.1-mini","profile_id":"work"}
+    ]
+  }'
+```
+
+Routing settings are persisted as non-secret JSON in the per-user config directory (`%APPDATA%/voice-assistant` on Windows or `$XDG_CONFIG_HOME/voice-assistant` on Linux). Set `ASSISTANT_CONFIG_DIR` to override the directory; for Docker, mount this directory if routing must survive container recreation.
+
+At most three fallback entries are accepted. A fallback is attempted only for transient connection/time-out failures and provider responses such as HTTP 408, 409, 425, 429 or 5xx, plus HTTP 404 responses that explicitly report a missing model. Authentication failures, invalid requests and other non-transient errors are returned immediately. The router retries only the model request; it does not replay Host Agent actions. Tool plans are submitted once and remain subject to the Host Agent's validation and approval gates.
+
+Named profiles can be removed with `DELETE /v1/llm/profiles/{provider}/{profile_id}`. The built-in `default` profile cannot be deleted. The existing `DELETE /v1/llm/provider/{provider}/key` endpoint removes the default profile's key.
