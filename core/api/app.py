@@ -20,7 +20,7 @@ from ..main_engine.task_orchestrator import HostTaskOrchestrator, TaskOrchestrat
 from ..main_engine.llm.provider_config import (
     PROVIDER_PRESETS, delete_provider_api_key, get_provider_api_key,
     list_provider_presets, list_provider_profiles, provider_connection_status,
-    save_provider_api_key, save_provider_profile, delete_provider_profile,
+    save_provider_api_key, save_provider_profile, delete_provider_profile,\n    save_llm_routing_config,
 )
 from ..main_engine.llm.provider_engine import ProviderError
 
@@ -333,6 +333,7 @@ def create_app(
             raise HTTPException(status_code=422, detail="Fallback role must be chat, code, or planner")
         try:
             await ctl.update_settings({"llm_routes": routes, "llm_fallbacks": fallbacks})
+            save_llm_routing_config(routes, fallbacks)
         except (NotReadyError, ValueError) as error:
             raise HTTPException(status_code=503, detail=str(error)) from error
         return {"routes": routes, "fallbacks": fallbacks, "ready": ctl.ready}
