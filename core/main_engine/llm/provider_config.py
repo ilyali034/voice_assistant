@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from pathlib import Path
 from typing import Any
 
 import keyring
@@ -171,3 +172,43 @@ def build_response_engine(settings: dict[str, Any]):
         timeout=timeout,
         lang=lang,
     )
+
+
+
+def _routing_config_path() -> Path:
+    configured = os.environ.get("ASSISTANT_CONFIG_DIR", "").strip()
+    root = Path(configured).expanduser() if configured else Path.home() / ".config" / "voice-assistant"
+    return root / "llm-routing.json"
+
+
+def load_llm_routing_config() -> dict[str, Any]:
+    """Load non-secret task routing from the per-user config directory."""
+    try:
+        payload = json.loads(_routing_config_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"llm_routes": {}, "llm_fallbacks": []}
+    if not isinstance(payload, dict):
+        return {"llm_routes": {}, "llm_fallbacks": []}
+    routes = payload.get("llm_routes", {})
+    fallbacks = payload.get("llm_fallbacks", [])
+    return {
+        "llm_routes": routes if isinstance(routes, dict) else {},
+        "llm_fallbacks": fallbacks if isinstance(fallbacks, list) else [],
+    }
+
+
+def save_llm_routing_config(routes: dict[str, Any], fallbacks: list[dict[str, Any]]) -> None:
+    """Persist provider/model routing only; credentials are never written here."""
+    path = _routing_config_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({"llm_routes": routes, "llm_fallbacks": fallbacks}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        try:
+            path.chmod(0o600)
+        except OSError:
+            pass
+    except OSError as exc:
+        raise RuntimeError("Could not persist LLM routing configuration") from exc
