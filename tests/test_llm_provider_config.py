@@ -22,6 +22,11 @@ class ProviderConfigTests(unittest.TestCase):
         ):
             self.assertEqual(provider_config.get_provider_api_key("openai"), "stored")
 
+
+    def test_legacy_default_key_is_read_for_backward_compatibility(self):
+        with patch.object(provider_config.keyring, "get_password", side_effect=[None, "legacy-secret"]):
+            self.assertEqual(provider_config.get_provider_api_key("openai"), "legacy-secret")
+
     def test_environment_key_is_used_as_container_fallback(self):
         with patch.object(provider_config.keyring, "get_password", return_value=None), patch.dict(
             os.environ, {"ASSISTANT_LLM_API_KEY": "environment"}
