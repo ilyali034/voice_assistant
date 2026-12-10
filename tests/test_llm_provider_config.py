@@ -9,7 +9,7 @@ class ProviderConfigTests(unittest.TestCase):
     def test_api_key_is_saved_to_os_credential_store(self):
         with patch.object(provider_config.keyring, "set_password") as save:
             provider_config.save_provider_api_key("openai", "secret-value")
-        save.assert_called_once_with(provider_config.KEYRING_SERVICE, "openai", "secret-value")
+        save.assert_called_once_with(provider_config.KEYRING_SERVICE, "openai:default", "secret-value")
 
     def test_empty_api_key_is_rejected(self):
         with self.assertRaises(ValueError):
