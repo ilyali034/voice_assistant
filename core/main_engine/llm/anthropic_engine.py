@@ -74,10 +74,11 @@ class AnthropicResponseEngine:
             if exc.response.status_code in {401, 403}:
                 raise ProviderError("Anthropic authentication failed. Check the API key.") from exc
             raise ProviderError(
-                f"Anthropic returned HTTP {exc.response.status_code}: {exc.response.text[:500]}"
+                f"Anthropic returned HTTP {exc.response.status_code}: {exc.response.text[:500]}",
+                retryable=exc.response.status_code in {408, 409, 425, 429} or exc.response.status_code >= 500,
             ) from exc
         except httpx.HTTPError as exc:
-            raise ProviderError(f"Could not connect to Anthropic: {exc}") from exc
+            raise ProviderError(f"Could not connect to Anthropic: {exc}", retryable=True) from exc
         except ValueError as exc:
             raise ProviderError("Anthropic returned invalid JSON") from exc
         if not isinstance(result, dict) or not isinstance(result.get("content"), list):
