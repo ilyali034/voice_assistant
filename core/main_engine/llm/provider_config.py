@@ -97,6 +97,14 @@ def get_provider_api_key(provider: str, profile_id: str = "default") -> str:
         stored = None
     if stored:
         return stored
+    # Backward compatibility with keys saved by the initial multi-provider release.
+    if profile_id.strip().lower() == "default":
+        try:
+            legacy = keyring.get_password(KEYRING_SERVICE, provider)
+        except Exception:
+            legacy = None
+        if legacy:
+            return legacy
     return os.environ.get("ASSISTANT_LLM_API_KEY", "").strip()
 
 
@@ -104,9 +112,16 @@ def delete_provider_api_key(provider: str, profile_id: str = "default") -> None:
     try:
         keyring.delete_password(KEYRING_SERVICE, _profile_account(provider, profile_id))
     except keyring.errors.PasswordDeleteError:
-        return
+        pass
     except Exception as exc:
         raise RuntimeError("Could not remove the API key from the credential store") from exc
+    if profile_id.strip().lower() == "default":
+        try:
+            keyring.delete_password(KEYRING_SERVICE, provider)
+        except keyring.errors.PasswordDeleteError:
+            pass
+        except Exception as exc:
+            raise RuntimeError("Could not remove the legacy API key from the credential store") from exc
 
 
 def delete_provider_profile(provider: str, profile_id: str) -> None:
