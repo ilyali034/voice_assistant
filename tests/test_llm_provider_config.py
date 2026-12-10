@@ -1,4 +1,5 @@
 import os
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -39,6 +40,21 @@ class ProviderConfigTests(unittest.TestCase):
     def test_profile_identifier_is_validated(self):
         with self.assertRaises(ValueError):
             provider_config.save_provider_profile("openai", "../bad", "secret")
+
+
+    def test_routing_config_round_trips_without_credentials(self):
+        routes = {"code": {"provider": "openai", "model": "gpt-test", "profile_id": "work"}}
+        fallbacks = [{"role": "code", "provider": "deepseek", "model": "deepseek-chat"}]
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+            os.environ, {"ASSISTANT_CONFIG_DIR": directory}
+        ):
+            provider_config.save_llm_routing_config(routes, fallbacks)
+            self.assertEqual(
+                provider_config.load_llm_routing_config(),
+                {"llm_routes": routes, "llm_fallbacks": fallbacks},
+            )
+            saved = (provider_config.Path(directory) / "llm-routing.json").read_text(encoding="utf-8")
+            self.assertNotIn("api_key", saved)
 
     def test_provider_catalog_has_custom_endpoint(self):
         ids = {item["id"] for item in provider_config.list_provider_presets()}
