@@ -289,8 +289,9 @@ Anthropic uses its native Messages API adapter; its tool-use blocks are normaliz
 2. Select the provider.
 3. Enter the exact model ID from that provider's dashboard.
 4. For a custom endpoint, enter its base URL (for example, `http://127.0.0.1:1234/v1`). Local custom endpoints may be used without an API key.
-5. Paste your API key. The key field is write-only; leave it empty to keep the previously stored key.
-6. Save the settings. The assistant rebuilds the active LLM engine using the selected provider.
+5. Enter a credential profile ID (for example, `default`, `work` or `personal`). The ID separates keys for the same provider.
+6. Paste the API key for that profile. The key field is write-only; leave it empty to keep the previously stored key.
+7. Save the settings. The assistant rebuilds the active LLM engine using the selected provider.
 
 On Windows, API keys are stored in the operating system credential store through Python Keyring. They are not written to `QSettings`, the YAML configuration, chat history or the repository. The API never returns the key. Protect the local API with `ASSISTANT_API_KEY` and do not expose it directly to the public internet.
 
