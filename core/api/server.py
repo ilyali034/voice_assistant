@@ -20,6 +20,7 @@ from fastapi import FastAPI
 
 from ..main_engine.assistant_service import AssistantService
 from ..main_engine.llm.router import RoutedResponseEngine
+from ..main_engine.llm.provider_config import load_llm_routing_config
 from .app import create_app
 from .controller import DEFAULT_WAKE, AssistantController
 from ..main_engine.task_orchestrator import HostTaskOrchestrator
@@ -71,6 +72,7 @@ def create_server_app(api_key: str | None = None) -> FastAPI:
             "timeout": float(os.environ.get("ASSISTANT_LLM_TIMEOUT_S", "120")),
             "lang": lang,
             "wake": os.environ.get("ASSISTANT_WAKE", DEFAULT_WAKE.get(lang, "ассистент")),
+            **load_llm_routing_config(),
         },
     )
     host_agent_url = os.environ.get("ASSISTANT_HOST_AGENT_URL", "").strip()
