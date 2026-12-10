@@ -15,7 +15,7 @@ from .provider_engine import ProviderError
 
 
 _CODE_RE = re.compile(
-    r"\\b(code|coding|program|python|java|golang|golang|debug|bug|refactor|"
+    r"\b(code|coding|program|python|java|golang|debug|bug|refactor|"
     r"реализуй|напиши код|исправь код|программ|функци[яию]|класс|ошибк[ауи])\\b",
     re.IGNORECASE,
 )
