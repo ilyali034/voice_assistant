@@ -19,7 +19,7 @@ from .controller import AssistantController, NotReadyError, VoiceUnavailableErro
 from ..main_engine.task_orchestrator import HostTaskOrchestrator, TaskOrchestrationError
 from ..main_engine.llm.provider_config import (
     PROVIDER_PRESETS, delete_provider_api_key, get_provider_api_key,
-    list_provider_presets, provider_connection_status, save_provider_api_key,
+    list_provider_presets, list_provider_profiles, provider_connection_status,\n    save_provider_api_key, save_provider_profile, delete_provider_profile,
 )
 from ..main_engine.llm.provider_engine import ProviderError
 
@@ -229,7 +229,7 @@ def create_app(
                 save_provider_api_key(provider, payload.api_key)
             except (ValueError, RuntimeError) as error:
                 raise HTTPException(status_code=422, detail=str(error)) from error
-        if provider not in {"ollama", "custom"} and not get_provider_api_key(provider):
+        if provider not in {"ollama", "custom"} and not get_provider_api_key(provider, payload.profile_id):
             raise HTTPException(status_code=422, detail="Add an API key before selecting this provider")
         previous = dict(ctl.settings)
         patch = {
@@ -255,6 +255,70 @@ def create_app(
             }
         except (ValueError, RuntimeError) as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
+
+    @app.get("/v1/llm/profiles", dependencies=auth)
+    async def llm_profiles() -> dict:
+        return {
+            "profiles": {
+                provider: [{"id": "default", "label": "Default"}, *list_provider_profiles(provider)]
+                for provider in PROVIDER_PRESETS
+            }
+        }
+
+    @app.put("/v1/llm/profiles/{provider}/{profile_id}", dependencies=auth)
+    async def put_llm_profile(provider: str, profile_id: str, payload: LLMProfileRequest) -> dict:
+        provider = provider.casefold()
+        if provider not in PROVIDER_PRESETS:
+            raise HTTPException(status_code=404, detail="Unknown provider")
+        try:
+            save_provider_profile(provider, profile_id, payload.api_key, payload.label)
+        except (ValueError, RuntimeError) as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        return {"provider": provider, "profile_id": profile_id, "saved": True}
+
+    @app.delete("/v1/llm/profiles/{provider}/{profile_id}", dependencies=auth)
+    async def remove_llm_profile(provider: str, profile_id: str) -> dict:
+        provider = provider.casefold()
+        if provider not in PROVIDER_PRESETS:
+            raise HTTPException(status_code=404, detail="Unknown provider")
+        try:
+            delete_provider_profile(provider, profile_id)
+        except (ValueError, RuntimeError) as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        return {"provider": provider, "profile_id": profile_id, "deleted": True}
+
+    @app.put("/v1/llm/routing", dependencies=auth)
+    async def put_llm_routing(payload: LLMRoutingPatch) -> dict:
+        ctl = need_controller()
+        valid_roles = {"chat", "code", "planner"}
+        def validate_config(item: dict, allow_role: bool = False) -> dict:
+            allowed = {"provider", "model", "base_url", "profile_id"}
+            if allow_role:
+                allowed.add("role")
+            if set(item) - allowed:
+                raise HTTPException(status_code=422, detail="Unknown LLM routing fields")
+            provider = str(item.get("provider", "")).casefold()
+            model = str(item.get("model", "")).strip()
+            if provider not in {"ollama", *PROVIDER_PRESETS.keys()} or not model:
+                raise HTTPException(status_code=422, detail="Each route requires a supported provider and model")
+            normalized = {"provider": provider, "model": model}
+            for key in ("base_url", "profile_id", "role"):
+                if key in item:
+                    normalized[key] = str(item[key]).strip()
+            return normalized
+        routes = {}
+        for role, config in payload.routes.items():
+            if role not in valid_roles:
+                raise HTTPException(status_code=422, detail=f"Unknown LLM role: {role}")
+            routes[role] = validate_config(config)
+        fallbacks = [validate_config(item, allow_role=True) for item in payload.fallbacks]
+        if any(item.get("role") not in (None, *valid_roles) for item in fallbacks):
+            raise HTTPException(status_code=422, detail="Fallback role must be chat, code, or planner")
+        try:
+            await ctl.update_settings({"llm_routes": routes, "llm_fallbacks": fallbacks})
+        except (NotReadyError, ValueError) as error:
+            raise HTTPException(status_code=503, detail=str(error)) from error
+        return {"routes": routes, "fallbacks": fallbacks, "ready": ctl.ready}
 
     @app.post("/v1/llm/test", dependencies=auth)
     async def test_llm_provider(payload: LLMProviderTestRequest) -> dict:
