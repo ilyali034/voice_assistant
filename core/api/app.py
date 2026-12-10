@@ -3,6 +3,7 @@ import asyncio
 import hmac
 import json
 import logging
+import re
 import shutil
 import time
 from contextlib import asynccontextmanager
@@ -320,8 +321,8 @@ def create_app(
             if provider not in {"ollama", *PROVIDER_PRESETS.keys()} or not model or len(model) > 160:
                 raise HTTPException(status_code=422, detail="Each route requires a supported provider and model (max 160 chars)")
             profile_id = str(item.get("profile_id", "default"))
-            if len(profile_id) > 40:
-                raise HTTPException(status_code=422, detail="Profile ID must be at most 40 characters")
+            if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}", profile_id):
+                raise HTTPException(status_code=422, detail="Profile ID must contain 1-40 letters, digits, '_' or '-'")
             if provider not in {"ollama", "custom"}:
                 try:
                     configured_key = get_provider_api_key(provider, profile_id)
