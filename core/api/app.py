@@ -63,12 +63,24 @@ class LLMProviderPatch(BaseModel):
     base_url: str | None = Field(default=None, max_length=500)
     api_key: str | None = Field(default=None, min_length=1, max_length=4096)
     timeout: float = Field(default=120.0, ge=5.0, le=600.0)
+    profile_id: str = Field(default="default", min_length=1, max_length=40)
+
+
+class LLMProfileRequest(BaseModel):
+    api_key: str = Field(min_length=1, max_length=4096)
+    label: str | None = Field(default=None, max_length=80)
+
+
+class LLMRoutingPatch(BaseModel):
+    routes: dict[str, dict[str, str]] = Field(default_factory=dict)
+    fallbacks: list[dict[str, str]] = Field(default_factory=list, max_length=3)
 
 
 class LLMProviderTestRequest(BaseModel):
     provider: str = Field(min_length=1, max_length=40)
     model: str = Field(min_length=1, max_length=160)
     base_url: str | None = Field(default=None, max_length=500)
+    profile_id: str = Field(default="default", min_length=1, max_length=40)
 
 
 def _sse(event: str, data: dict) -> str:
@@ -227,7 +239,7 @@ def create_app(
             raise HTTPException(status_code=422, detail="A base URL is required for a custom provider")
         if provider != "ollama" and payload.api_key is not None:
             try:
-                save_provider_api_key(provider, payload.api_key)
+                save_provider_api_key(provider, payload.api_key, payload.profile_id)
             except (ValueError, RuntimeError) as error:
                 raise HTTPException(status_code=422, detail=str(error)) from error
         if provider not in {"ollama", "custom"} and not get_provider_api_key(provider, payload.profile_id):
@@ -238,6 +250,7 @@ def create_app(
             "model": payload.model,
             "base_url": payload.base_url or "",
             "timeout": payload.timeout,
+            "profile_id": payload.profile_id,
         }
         try:
             result = await ctl.update_settings(patch)
@@ -334,6 +347,7 @@ def create_app(
                 "provider": provider,
                 "model": payload.model,
                 "base_url": payload.base_url or "",
+                "profile_id": payload.profile_id,
             })
             answer = await engine.handle("Reply with OK.", web_search=False)
             return {"ok": bool(answer.strip()), "provider": provider, "model": payload.model}
