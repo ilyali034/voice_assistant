@@ -177,7 +177,11 @@ def build_response_engine(settings: dict[str, Any]):
 
 def _routing_config_path() -> Path:
     configured = os.environ.get("ASSISTANT_CONFIG_DIR", "").strip()
-    root = Path(configured).expanduser() if configured else Path.home() / ".config" / "voice-assistant"
+    if configured:
+        root = Path(configured).expanduser()
+    else:
+        root = Path(os.environ.get("XDG_CONFIG_HOME") or os.environ.get("APPDATA") or (Path.home() / ".config"))
+        root = root / "voice-assistant"
     return root / "llm-routing.json"
 
 
