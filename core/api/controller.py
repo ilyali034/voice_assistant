@@ -263,7 +263,7 @@ class AssistantController:
             if new["mode"] != old["mode"]:  
                 await asyncio.to_thread(self.engine.select_mode, new["mode"])
             self.settings = new
-            provider_changed = any(new.get(key) != old.get(key) for key in ("provider", "base_url"))
+            provider_changed = any(new.get(key) != old.get(key) for key in ("provider", "base_url", "profile_id", "model", "llm_routes", "llm_fallbacks"))
             if new["lang"] != old["lang"] or provider_changed:
                 await self._reload()
             elif new["model"] != old["model"] and hasattr(self.engine.llm_engine, "model"):
