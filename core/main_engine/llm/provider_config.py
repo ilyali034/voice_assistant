@@ -91,8 +91,9 @@ def save_provider_api_key(provider: str, api_key: str, profile_id: str = "defaul
 
 def get_provider_api_key(provider: str, profile_id: str = "default") -> str:
     """Read from OS credential storage, then allow an environment fallback."""
+    account = _profile_account(provider, profile_id)
     try:
-        stored = keyring.get_password(KEYRING_SERVICE, _profile_account(provider, profile_id))
+        stored = keyring.get_password(KEYRING_SERVICE, account)
     except Exception:
         stored = None
     if stored:
@@ -109,8 +110,9 @@ def get_provider_api_key(provider: str, profile_id: str = "default") -> str:
 
 
 def delete_provider_api_key(provider: str, profile_id: str = "default") -> None:
+    account = _profile_account(provider, profile_id)
     try:
-        keyring.delete_password(KEYRING_SERVICE, _profile_account(provider, profile_id))
+        keyring.delete_password(KEYRING_SERVICE, account)
     except keyring.errors.PasswordDeleteError:
         pass
     except Exception as exc:
