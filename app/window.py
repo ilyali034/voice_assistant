@@ -308,6 +308,8 @@ class SettingsDialog(QDialog):
         self.api_key = QLineEdit()
         self.api_key.setEchoMode(QLineEdit.Password)
         self.api_key.setPlaceholderText("Leave blank to keep the saved key")
+        self.profile_id = QLineEdit(cfg.get("profile_id", "default"))
+        self.profile_id.setPlaceholderText("default / work / personal")
         self.mode = QComboBox()
         self.mode.addItems(["hybrid", "llm", "actions"])
         self.mode.setCurrentText(cfg["mode"])
@@ -320,6 +322,7 @@ class SettingsDialog(QDialog):
         form.addRow(tr("s_model"), self.model)
         form.addRow("API base URL", self.base_url)
         form.addRow("API key", self.api_key)
+        form.addRow("Credential profile ID", self.profile_id)
         form.addRow(tr("s_mode"), self.mode)
         form.addRow("", self.tts)
         test_button = QPushButton("Save and test connection")
@@ -353,6 +356,7 @@ class SettingsDialog(QDialog):
             "model": self.model.text().strip() or "llama3.2",
             "base_url": self.base_url.text().strip(),
             "api_key": self.api_key.text().strip(),
+            "profile_id": self.profile_id.text().strip().lower() or "default",
             "mode": self.mode.currentText(),
             "tts": self.tts.isChecked(),
         }
@@ -376,6 +380,7 @@ class MainWindow(QMainWindow):
             "model": str(self.qs.value("model", "llama3.2")),
             "provider": str(self.qs.value("provider", "ollama")),
             "base_url": str(self.qs.value("base_url", "")),
+            "profile_id": str(self.qs.value("profile_id", "default")),
             "mode": str(self.qs.value("mode", "hybrid")),
             "tts": self.qs.value("tts", True, type=bool),
         }
@@ -878,6 +883,7 @@ class MainWindow(QMainWindow):
             "provider": self.cfg["provider"],
             "model": self.cfg["model"],
             "base_url": self.cfg["base_url"],
+            "profile_id": self.cfg.get("profile_id", "default"),
         }
         if api_key:
             llm_patch["api_key"] = api_key
