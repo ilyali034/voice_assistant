@@ -317,8 +317,18 @@ def create_app(
                 raise HTTPException(status_code=422, detail="Unknown LLM routing fields")
             provider = str(item.get("provider", "")).casefold()
             model = str(item.get("model", "")).strip()
-            if provider not in {"ollama", *PROVIDER_PRESETS.keys()} or not model:
-                raise HTTPException(status_code=422, detail="Each route requires a supported provider and model")
+            if provider not in {"ollama", *PROVIDER_PRESETS.keys()} or not model or len(model) > 160:
+                raise HTTPException(status_code=422, detail="Each route requires a supported provider and model (max 160 chars)")
+            profile_id = str(item.get("profile_id", "default"))
+            if len(profile_id) > 40:
+                raise HTTPException(status_code=422, detail="Profile ID must be at most 40 characters")
+            if provider not in {"ollama", "custom"}:
+                try:
+                    configured_key = get_provider_api_key(provider, profile_id)
+                except ValueError as error:
+                    raise HTTPException(status_code=422, detail=str(error)) from error
+                if not configured_key:
+                    raise HTTPException(status_code=422, detail=f"No API key configured for {provider}/{profile_id}")
             normalized = {"provider": provider, "model": model}
             for key in ("base_url", "profile_id", "role"):
                 if key in item:
