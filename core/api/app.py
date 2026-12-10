@@ -20,7 +20,8 @@ from ..main_engine.task_orchestrator import HostTaskOrchestrator, TaskOrchestrat
 from ..main_engine.llm.provider_config import (
     PROVIDER_PRESETS, delete_provider_api_key, get_provider_api_key,
     list_provider_presets, list_provider_profiles, provider_connection_status,
-    save_provider_api_key, save_provider_profile, delete_provider_profile,\n    save_llm_routing_config,
+    save_provider_api_key, save_provider_profile, delete_provider_profile,
+    save_llm_routing_config,
 )
 from ..main_engine.llm.provider_engine import ProviderError
 
