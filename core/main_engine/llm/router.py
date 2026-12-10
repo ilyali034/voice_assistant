@@ -5,6 +5,7 @@ before a tool plan is handed to the Host Agent.
 """
 from __future__ import annotations
 
+import os
 import re
 from typing import Any, Callable
 
@@ -30,6 +31,7 @@ class RoutedResponseEngine:
         self._cache: dict[tuple, Any] = {}
         self.model = str(settings.get("model", "llama3.2"))
         self.provider = str(settings.get("provider", "ollama"))
+        self.base_url = str(settings.get("base_url") or os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434"))
 
     def _config_for(self, role: str) -> list[dict[str, Any]]:
         base = {
