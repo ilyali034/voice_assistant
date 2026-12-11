@@ -187,6 +187,11 @@ python -m app
 
 In this Docker configuration, the UI can use text chat and backend status. Voice controls are unavailable because the container runs with `ASSISTANT_VOICE=0`.
 
+For a lightweight native desktop install, the UI and base backend dependencies are enough. Optional capabilities can be installed separately:
+
+- Windows microphone and speech output: `python -m pip install -r requirements-voice.txt`
+- Local semantic reranking for web search: `python -m pip install -r requirements-search.txt`
+
 ## Full voice and desktop-action mode on Windows
 
 If the assistant must open Windows applications, listen to the Windows microphone or speak through Windows audio devices, run the full backend on Windows. Ollama can remain containerized.
@@ -371,6 +376,7 @@ The Task Orchestrator uses the same provider-neutral `handle_with_tools` interfa
 | `ASSISTANT_WAKE` | Language default | Wake word |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama API URL |
 | `OLLAMA_TIMEOUT_S` | `120` | Model request timeout |
+| `OLLAMA_NUM_CTX` | `4096` | Local Ollama context window; lower values reduce memory use |
 | `ASSISTANT_API_URL` | `http://127.0.0.1:8765` | Desktop client's backend URL |
 
 Docker Compose reads deployment variables from `.env`. The Compose API service is intentionally configured with `ASSISTANT_VOICE=0` and `ASSISTANT_MODE=llm`.

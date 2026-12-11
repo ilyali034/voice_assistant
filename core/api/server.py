@@ -51,6 +51,7 @@ def _full_engine(cfg: dict):
         llm_model=cfg["model"],
         ollama_url=os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434"),
         ollama_timeout=float(os.environ.get("OLLAMA_TIMEOUT_S", "120")),
+        ollama_num_ctx=int(os.environ.get("OLLAMA_NUM_CTX", "4096")),
         llm_engine=RoutedResponseEngine(cfg),
     )
 

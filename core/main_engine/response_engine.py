@@ -120,7 +120,7 @@ class ActionEngine:
             for word in self.shell_config.get("confirm_words", ("подтверждаю",))
         }
         self.confirm_process_close = bool(
-            self.shell_config.get("confirm_process_close", False)
+            self.shell_config.get("confirm_process_close", True)
         )
         self.cancel_words = {"отмена", "отмени", "cancel"}
         self._pending_process_close: tuple[str, float] | None = None
@@ -343,22 +343,33 @@ class ActionEngine:
 
     async def _terminate_configured_processes(self, alias: str) -> str:
         process_name = self.processes[alias].casefold()
-        terminated = await asyncio.to_thread(self._terminate_processes, process_name)
-        if terminated == 0:
+        outcome = await asyncio.to_thread(self._terminate_processes, process_name)
+        if outcome == 0:
             return f"Процесс «{alias}» не найден."
-        return f"Отправлен запрос на закрытие процесса «{alias}»."
+        if outcome > 1:
+            return (
+                f"Найдено {outcome} экземпляра процесса «{alias}». "
+                "Автоматическое завершение нескольких экземпляров запрещено; "
+                "выберите конкретный PID в списке процессов."
+            )
+        return f"Отправлен запрос на закрытие одного процесса «{alias}»."
 
     @staticmethod
     def _terminate_processes(process_name: str) -> int:
-        terminated = 0
+        matches = []
         for process in psutil.process_iter(["name"]):
             try:
                 if (process.info.get("name") or "").casefold() == process_name:
-                    process.terminate()
-                    terminated += 1
+                    matches.append(process)
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
-        return terminated
+        if len(matches) != 1:
+            return len(matches)
+        try:
+            matches[0].terminate()
+            return 1
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            return 0
 
     async def _run_safe_command(self, match: re.Match[str]) -> str:
         command = match.group("command").strip()

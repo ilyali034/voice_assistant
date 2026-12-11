@@ -18,6 +18,12 @@ class FakeProcess:
     def terminate(self):
         self.terminated = True
 
+    def name(self):
+        return self.info["name"]
+
+    def create_time(self):
+        return 1234.5
+
 
 class WindowsToolPackTests(unittest.TestCase):
     def make_pack(self):
@@ -64,6 +70,7 @@ class WindowsToolPackTests(unittest.TestCase):
             result = pack.list_processes()
         self.assertEqual(result["count"], 1)
         self.assertEqual(result["processes"][0]["pid"], 10)
+        self.assertEqual(result["processes"][0]["create_time"], 1234.5)
 
     def test_process_termination_requires_task_approval(self):
         registry = ToolRegistry()
@@ -80,12 +87,13 @@ class WindowsToolPackTests(unittest.TestCase):
             task = engine.create_task("close browser", [{
                 "id": "close",
                 "tool": "windows.terminate_process",
-                "arguments": {"process": "browser"},
+                "arguments": {"pid": 42, "create_time": 1234.5},
             }])
             paused = asyncio.run(engine.execute(task.id))
             self.assertEqual(paused.status, "awaiting_approval")
             self.assertFalse(fake.terminated)
-            completed = asyncio.run(engine.approve(task.id, "close"))
+            with patch("core.host_agent.windows_tools.psutil.Process", return_value=fake):
+                completed = asyncio.run(engine.approve(task.id, "close"))
         self.assertEqual(completed.status, "completed")
         self.assertTrue(fake.terminated)
 

@@ -1,22 +1,3 @@
-qdrant-client
-pydantic
-faster_whisper
-sounddevice
-numpy
-vosk
-pyttsx3
-gTTS
-PyYAML
-psutil
-fastapi
-uvicorn
-httpx
+# Desktop UI dependencies plus the lightweight backend runtime.
+-r ../requirements-server.txt
 PyQt5
-keyring
-aiosqlite
-langchain_community
-sentence_transformers
-selenium
-ddgs
-requests
-beautifulsoup4

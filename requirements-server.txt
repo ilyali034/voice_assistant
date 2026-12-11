@@ -5,6 +5,7 @@ psutil
 ddgs
 requests
 beautifulsoup4
-sentence-transformers
 httpx
 keyring
+numpy
+aiosqlite

@@ -1,0 +1,5 @@
+# Optional microphone, speech recognition and text-to-speech dependencies.
+-r requirements-server.txt
+sounddevice
+vosk
+pyttsx3

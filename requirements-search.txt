@@ -1,0 +1,3 @@
+# Optional semantic reranking. Install only when local embedding reranking is enabled.
+-r requirements-server.txt
+sentence-transformers

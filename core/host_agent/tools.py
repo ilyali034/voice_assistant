@@ -1,6 +1,8 @@
 """Restricted host-side tools. All file access stays inside one workspace root."""
 from __future__ import annotations
 
+import os
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +22,18 @@ class Workspace:
         candidate = Path(relative_path)
         if candidate.is_absolute():
             raise TaskValidationError("Absolute paths are not allowed")
-        resolved = (self.root / candidate).resolve()
+        unresolved = self.root / candidate
+        current = self.root
+        for part in candidate.parts:
+            if part in {"", "."}:
+                continue
+            if part == "..":
+                current = current.parent
+                continue
+            current = current / part
+            if current.is_symlink():
+                raise TaskValidationError("Symbolic links are not allowed in workspace paths")
+        resolved = unresolved.resolve()
         if not resolved.is_relative_to(self.root):
             raise TaskValidationError("Path escapes the configured workspace")
         return resolved
@@ -60,7 +73,30 @@ class Workspace:
             raise TaskValidationError("Parent directory does not exist; create it first")
         if target.exists() and not target.is_file():
             raise TaskValidationError("Target is not a regular file")
-        target.write_text(content, encoding="utf-8")
+        temporary_path: str | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                newline="",
+                dir=target.parent,
+                prefix=f".{target.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as stream:
+                temporary_path = stream.name
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+            # Re-check immediately before replacement to reduce symlink/TOCTOU exposure.
+            self.resolve(path)
+            if target.exists() and not overwrite:
+                raise TaskValidationError("File already exists; set overwrite=true to replace it")
+            os.replace(temporary_path, target)
+            temporary_path = None
+        finally:
+            if temporary_path and os.path.exists(temporary_path):
+                os.unlink(temporary_path)
         return {"path": str(target.relative_to(self.root)), "bytes_written": target.stat().st_size}
 
     def create_directory(self, path: str) -> dict[str, str]:

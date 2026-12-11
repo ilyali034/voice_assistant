@@ -5,6 +5,7 @@ import asyncio
 import inspect
 import json
 import logging
+import sqlite3
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -108,12 +109,23 @@ class ToolRegistry:
 class TaskExecutionEngine:
     """Execute ordered plans, pausing at steps that require user approval."""
 
-    def __init__(self, registry: ToolRegistry, audit_path: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        registry: ToolRegistry,
+        audit_path: str | Path | None = None,
+        persistence_path: str | Path | None = None,
+    ) -> None:
         self.registry = registry
         self.audit_path = Path(audit_path).expanduser() if audit_path else None
+        self.persistence_path = (
+            Path(persistence_path).expanduser()
+            if persistence_path
+            else (self.audit_path.parent / "tasks.sqlite3" if self.audit_path else None)
+        )
         self.tasks: dict[str, Task] = {}
         self._approved: set[tuple[str, str]] = set()
         self._locks: dict[str, asyncio.Lock] = {}
+        self._restore()
 
     def create_task(self, objective: str, steps: list[dict[str, Any]]) -> Task:
         objective = objective.strip()
@@ -139,6 +151,7 @@ class TaskExecutionEngine:
         task = Task(uuid.uuid4().hex, objective, parsed)
         self.tasks[task.id] = task
         self._locks[task.id] = asyncio.Lock()
+        self._persist(task)
         self._audit("task_created", task_id=task.id, objective=objective, steps=len(parsed))
         return task
 
@@ -148,6 +161,7 @@ class TaskExecutionEngine:
             if task.status in {"completed", "failed", "cancelled"}:
                 return task
             task.status = "running"
+            self._persist(task)
             for step in task.steps:
                 if step.status == "completed":
                     continue
@@ -156,9 +170,12 @@ class TaskExecutionEngine:
                     step.status = "awaiting_approval"
                     task.status = "awaiting_approval"
                     task.updated_at = time.time()
+                    self._persist(task)
                     self._audit("approval_required", task_id=task.id, step_id=step.id, tool=step.tool)
                     return task
                 step.status = "running"
+                task.updated_at = time.time()
+                self._persist(task)
                 self._audit("tool_started", task_id=task.id, step_id=step.id, tool=step.tool)
                 try:
                     result = spec.handler(**step.arguments)
@@ -166,17 +183,22 @@ class TaskExecutionEngine:
                         result = await result
                     step.result = result
                     step.status = "completed"
+                    task.updated_at = time.time()
+                    self._persist(task)
                     self._audit("tool_completed", task_id=task.id, step_id=step.id)
                 except Exception as exc:
                     logger.exception("Task tool failed: %s", step.tool)
                     step.status = "failed"
                     step.error = str(exc)[:500]
                     task.status = "failed"
+                    task.updated_at = time.time()
+                    self._persist(task)
                     self._audit("tool_failed", task_id=task.id, step_id=step.id, error=step.error)
                     break
             else:
                 task.status = "completed"
             task.updated_at = time.time()
+            self._persist(task)
             return task
 
     async def approve(self, task_id: str, step_id: str) -> Task:
@@ -187,6 +209,7 @@ class TaskExecutionEngine:
         if not self.registry.get(step.tool).requires_approval:
             raise TaskValidationError("This step does not require approval")
         self._approved.add((task_id, step_id))
+        self._persist(task)
         self._audit("approval_granted", task_id=task_id, step_id=step_id, tool=step.tool)
         return await self.execute(task_id)
 
@@ -198,6 +221,70 @@ class TaskExecutionEngine:
             return self.tasks[task_id]
         except KeyError as exc:
             raise TaskValidationError("Task not found") from exc
+
+    def _restore(self) -> None:
+        """Restore task snapshots without replaying work interrupted by a crash."""
+        if self.persistence_path is None or not self.persistence_path.exists():
+            return
+        with sqlite3.connect(self.persistence_path) as connection:
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS tasks (task_id TEXT PRIMARY KEY, payload TEXT NOT NULL)"
+            )
+            rows = connection.execute("SELECT task_id, payload FROM tasks").fetchall()
+
+        for task_id, payload in rows:
+            try:
+                raw = json.loads(payload)
+                steps = [TaskStep(**step) for step in raw["steps"]]
+                task = Task(
+                    id=raw["id"],
+                    objective=raw["objective"],
+                    steps=steps,
+                    status=raw["status"],
+                    created_at=raw["created_at"],
+                    updated_at=raw["updated_at"],
+                )
+                interrupted = False
+                for step in task.steps:
+                    if step.status == "running":
+                        step.status = "failed"
+                        step.error = "Execution interrupted by process restart; result is unknown."
+                        interrupted = True
+                if task.status == "running" or interrupted:
+                    task.status = "failed"
+                    task.updated_at = time.time()
+                self.tasks[task.id] = task
+                self._locks[task.id] = asyncio.Lock()
+                for step_id in raw.get("approved_steps", []):
+                    if any(step.id == step_id for step in task.steps):
+                        self._approved.add((task.id, step_id))
+                if interrupted:
+                    self._persist(task)
+            except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+                logger.exception("Skipping invalid persisted task record %s", task_id)
+
+    def _persist(self, task: Task) -> None:
+        """Persist task state and approvals in a small local SQLite database."""
+        if self.persistence_path is None:
+            return
+        self.persistence_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = task_to_dict(task)
+        payload["approved_steps"] = [
+            step_id for approved_task, step_id in self._approved if approved_task == task.id
+        ]
+        serialized = json.dumps(payload, ensure_ascii=False, default=str)
+        with sqlite3.connect(self.persistence_path, timeout=10) as connection:
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS tasks (task_id TEXT PRIMARY KEY, payload TEXT NOT NULL)"
+            )
+            connection.execute(
+                "INSERT INTO tasks(task_id, payload) VALUES(?, ?) "
+                "ON CONFLICT(task_id) DO UPDATE SET payload=excluded.payload",
+                (task.id, serialized),
+            )
+        # Keep the in-memory approval cache synchronized with durable state.
+        for step_id in payload["approved_steps"]:
+            self._approved.add((task.id, step_id))
 
     def _audit(self, event: str, **fields: Any) -> None:
         record = {"timestamp": time.time(), "event": event, **fields}

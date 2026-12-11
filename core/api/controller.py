@@ -126,7 +126,7 @@ class AssistantController:
             return
         body = json.dumps({
             "model": model, "prompt": "", "stream": False, "keep_alive": "30m",
-            "options": {"num_ctx": 8192},  
+            "options": {"num_ctx": getattr(llm, "num_ctx", 4096)},
         }).encode()
         request = Request(f"{base_url}/api/generate", data=body,
                           headers={"Content-Type": "application/json"}, method="POST")
@@ -260,24 +260,80 @@ class AssistantController:
             new = {**old, **{k: v for k, v in patch.items() if v is not None}}
             if new["lang"] != old["lang"] and "wake" not in patch and old["wake"] == DEFAULT_WAKE.get(old["lang"]):
                 new["wake"] = DEFAULT_WAKE.get(new["lang"], new["wake"])
-            if new["mode"] != old["mode"]:  
-                await asyncio.to_thread(self.engine.select_mode, new["mode"])
+
+            provider_changed = any(
+                new.get(key) != old.get(key)
+                for key in ("provider", "base_url", "profile_id", "model", "llm_routes", "llm_fallbacks")
+            )
+            reload_required = (
+                new["lang"] != old["lang"]
+                or new["mode"] != old["mode"]
+                or provider_changed
+            )
             self.settings = new
-            provider_changed = any(new.get(key) != old.get(key) for key in ("provider", "base_url", "profile_id", "model", "llm_routes", "llm_fallbacks"))
-            if new["lang"] != old["lang"] or provider_changed:
-                await self._reload()
-            elif new["model"] != old["model"] and hasattr(self.engine.llm_engine, "model"):
-                self.engine.llm_engine.model = new["model"]
+            try:
+                if reload_required:
+                    await self._reload()
+                elif new["model"] != old["model"] and hasattr(self.engine.llm_engine, "model"):
+                    self.engine.llm_engine.model = new["model"]
+            except Exception:
+                self.settings = old
+                self.publish("settings", **self.settings)
+                raise
+
             self.publish("settings", **self.settings)
             return dict(self.settings)
 
     async def _reload(self) -> None:
+        """Build and start a replacement before swapping out the working engine."""
+        old_engine = self.engine
+        replacement = None
+        transferred_process = None
+        transferred = False
+
+        try:
+            replacement = await asyncio.to_thread(self._factory, dict(self.settings))
+
+            # Reuse an assistant-owned local Ollama process when the replacement
+            # targets the same endpoint; otherwise the second engine may fail to bind.
+            old_llm = getattr(old_engine, "llm_engine", None)
+            new_llm = getattr(replacement, "llm_engine", None)
+            old_process = getattr(old_engine, "_ollama_server_process", None)
+            if (
+                old_process is not None
+                and getattr(old_llm, "base_url", None)
+                and getattr(old_llm, "base_url", None) == getattr(new_llm, "base_url", None)
+                and hasattr(replacement, "_ollama_server_process")
+            ):
+                transferred_process = old_process
+                replacement._ollama_server_process = old_process
+                old_engine._ollama_server_process = None
+                transferred = True
+
+            await replacement.start()
+        except Exception:
+            if transferred and old_engine is not None:
+                old_engine._ollama_server_process = transferred_process
+                replacement._ollama_server_process = None
+            if replacement is not None:
+                try:
+                    await replacement.stop()
+                except Exception:  # noqa: BLE001
+                    logger.exception("Could not clean up failed replacement engine")
+            raise
+
+        await self._stop_listening()
         self.ready = False
         self.publish("ready", ready=False)
-        await self._stop_listening()
-        engine, self.engine = self.engine, None
-        try:
-            await engine.stop()
-        except Exception as exc:  # noqa: BLE001
-            self._error("generic", exc)
-        await self.load()
+        async with self._lock:
+            self.engine = replacement
+            if old_engine is not None:
+                try:
+                    await old_engine.stop()
+                except Exception as exc:  # noqa: BLE001
+                    self._error("generic", exc)
+
+        self.ready = True
+        self.publish("ready", ready=True)
+        self._set_state("idle", "idle")
+        self._spawn(self._warmup())
