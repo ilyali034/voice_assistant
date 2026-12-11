@@ -2,7 +2,7 @@ shell:
   timeout_s: 10
   workdir: ../..
   audit_log: assistant_audit.log
-  confirm_process_close: false
+  confirm_process_close: true
   confirm_words: ["подтверждаю", "подтвердить", "выполняй"]
   # Exact commands only: extra arguments are intentionally rejected.
   safe_prefixes:
