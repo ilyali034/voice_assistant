@@ -2,9 +2,18 @@ import asyncio
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from core.main_engine.response_engine import ActionEngine
+
+
+class FakeProcess:
+    def __init__(self, name):
+        self.info = {"name": name}
+        self.terminated = False
+
+    def terminate(self):
+        self.terminated = True
 
 
 class ActionEngineTests(unittest.TestCase):
@@ -37,6 +46,36 @@ class ActionEngineTests(unittest.TestCase):
             engine.handle("выполни команду python --version && whoami")
         )
         self.assertIn("цепочками запрещены", response)
+
+    def test_process_close_requires_confirmation_by_default(self):
+        engine = self.make_engine()
+        self.assertTrue(engine.confirm_process_close)
+        match = __import__("re").match(r"(?P<target>browser)", "browser")
+        response = asyncio.run(engine._request_process_close(match))
+        self.assertIn("подтверждаю", response)
+
+    def test_process_close_refuses_to_terminate_multiple_instances(self):
+        engine = self.make_engine()
+        first, second = FakeProcess("browser.exe"), FakeProcess("browser.exe")
+        with patch(
+            "core.main_engine.response_engine.psutil.process_iter",
+            return_value=[first, second],
+        ):
+            response = asyncio.run(engine._terminate_configured_processes("browser"))
+        self.assertIn("Автоматическое завершение нескольких экземпляров запрещено", response)
+        self.assertFalse(first.terminated)
+        self.assertFalse(second.terminated)
+
+    def test_process_close_terminates_single_matching_instance(self):
+        engine = self.make_engine()
+        process = FakeProcess("browser.exe")
+        with patch(
+            "core.main_engine.response_engine.psutil.process_iter",
+            return_value=[process],
+        ):
+            response = asyncio.run(engine._terminate_configured_processes("browser"))
+        self.assertIn("одного процесса", response)
+        self.assertTrue(process.terminated)
 
     def test_website_action_uses_validated_http_url(self):
         engine = self.make_engine()
