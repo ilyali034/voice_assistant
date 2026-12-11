@@ -114,6 +114,7 @@ class WindowsToolPack:
                         "pid": info.get("pid"),
                         "name": name,
                         "status": info.get("status"),
+                        "create_time": process.create_time(),
                     })
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
@@ -121,25 +122,31 @@ class WindowsToolPack:
                 break
         return {"processes": matches, "count": len(matches)}
 
-    def terminate_process(self, process: str) -> dict[str, Any]:
-        alias = _normalize(process)
-        executable = self.processes.get(alias)
-        if executable is None:
-            raise TaskValidationError(f"Process is not allowlisted: {alias}")
-        terminated = []
-        for item in psutil.process_iter(["pid", "name"]):
-            try:
-                info = item.info
-                if str(info.get("name") or "").casefold() == executable.casefold():
-                    item.terminate()
-                    terminated.append(info.get("pid"))
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                continue
+    def terminate_process(self, pid: int, create_time: float) -> dict[str, Any]:
+        """Terminate exactly one previously listed process, guarding against PID reuse."""
+        if isinstance(pid, bool) or pid <= 0:
+            raise TaskValidationError("A valid process PID is required")
+        if not isinstance(create_time, (int, float)) or isinstance(create_time, bool):
+            raise TaskValidationError("The process creation time from the process list is required")
+        try:
+            process = psutil.Process(pid)
+            current_name = process.name()
+            current_create_time = process.create_time()
+            allowed_names = {name.casefold() for name in self.processes.values()}
+            if current_name.casefold() not in allowed_names:
+                raise TaskValidationError("The selected process is no longer allowlisted")
+            if abs(current_create_time - float(create_time)) > 0.01:
+                raise TaskValidationError("The PID now belongs to a different process; refresh the process list")
+            process.terminate()
+        except psutil.NoSuchProcess as exc:
+            raise TaskValidationError("The selected process no longer exists") from exc
+        except psutil.AccessDenied as exc:
+            raise TaskValidationError("Access denied while terminating the selected process") from exc
         return {
-            "process": alias,
-            "executable": executable,
-            "termination_requested": terminated,
-            "count": len(terminated),
+            "pid": pid,
+            "process": current_name,
+            "termination_requested": True,
+            "count": 1,
         }
 
 
@@ -195,11 +202,14 @@ def register_windows_tools(
     ))
     registry.register(ToolSpec(
         name="windows.terminate_process",
-        description="Request termination of processes matching a configured alias from processes.yaml. Always requires explicit user approval.",
+        description="Terminate exactly one listed allowlisted process by PID and creation time. Always requires explicit user approval.",
         parameters={
             "type": "object",
-            "properties": {"process": {"type": "string", "maxLength": 100}},
-            "required": ["process"],
+            "properties": {
+                "pid": {"type": "integer"},
+                "create_time": {"type": "number"},
+            },
+            "required": ["pid", "create_time"],
             "additionalProperties": False,
         },
         handler=pack.terminate_process,
