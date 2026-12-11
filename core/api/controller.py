@@ -260,14 +260,27 @@ class AssistantController:
             new = {**old, **{k: v for k, v in patch.items() if v is not None}}
             if new["lang"] != old["lang"] and "wake" not in patch and old["wake"] == DEFAULT_WAKE.get(old["lang"]):
                 new["wake"] = DEFAULT_WAKE.get(new["lang"], new["wake"])
-            if new["mode"] != old["mode"]:  
-                await asyncio.to_thread(self.engine.select_mode, new["mode"])
+
+            provider_changed = any(
+                new.get(key) != old.get(key)
+                for key in ("provider", "base_url", "profile_id", "model", "llm_routes", "llm_fallbacks")
+            )
+            reload_required = (
+                new["lang"] != old["lang"]
+                or new["mode"] != old["mode"]
+                or provider_changed
+            )
             self.settings = new
-            provider_changed = any(new.get(key) != old.get(key) for key in ("provider", "base_url", "profile_id", "model", "llm_routes", "llm_fallbacks"))
-            if new["lang"] != old["lang"] or provider_changed:
-                await self._reload()
-            elif new["model"] != old["model"] and hasattr(self.engine.llm_engine, "model"):
-                self.engine.llm_engine.model = new["model"]
+            try:
+                if reload_required:
+                    await self._reload()
+                elif new["model"] != old["model"] and hasattr(self.engine.llm_engine, "model"):
+                    self.engine.llm_engine.model = new["model"]
+            except Exception:
+                self.settings = old
+                self.publish("settings", **self.settings)
+                raise
+
             self.publish("settings", **self.settings)
             return dict(self.settings)
 
