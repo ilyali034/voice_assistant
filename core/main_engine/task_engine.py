@@ -255,9 +255,9 @@ class TaskExecutionEngine:
                     task.updated_at = time.time()
                 self.tasks[task.id] = task
                 self._locks[task.id] = asyncio.Lock()
-                for step in task.steps:
-                    if step.status == "approved":
-                        self._approved.add((task.id, step.id))
+                for step_id in raw.get("approved_steps", []):
+                    if any(step.id == step_id for step in task.steps):
+                        self._approved.add((task.id, step_id))
                 if interrupted:
                     self._persist(task)
             except (KeyError, TypeError, ValueError, json.JSONDecodeError):
