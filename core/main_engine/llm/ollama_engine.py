@@ -58,7 +58,11 @@ class OllamaResponseEngine:
         lang: str = "ru",
         prompt_preset: str = "assistant",
         custom_prompt: str | None = None,
+        num_ctx: int = 4096,
     ) -> None:
+        if isinstance(num_ctx, bool) or not isinstance(num_ctx, int) or not 512 <= num_ctx <= 131072:
+            raise ValueError("num_ctx must be an integer between 512 and 131072")
+        self.num_ctx = num_ctx
         self.model = model
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
@@ -176,7 +180,7 @@ class OllamaResponseEngine:
                 "model": self.model,
                 "stream": False,
                 "options": {
-                    "num_ctx": 8192,
+                    "num_ctx": self.num_ctx,
                     "temperature": 0.3,
                 },
                 "messages": [
