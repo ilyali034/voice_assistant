@@ -26,14 +26,26 @@ class VoiceRecognition:
     def __init__(self, model_path: str | Path | None = None, samplerate: int = 16000 ):
         self.model = _load_vosk_model(model_path)
         self.samplerate = samplerate
-        self.audio_queue = asyncio.Queue()
+        self.audio_queue = asyncio.Queue(maxsize=32)
         self.loop = None
+
+    def _enqueue_audio(self, data: bytes) -> None:
+        """Keep audio buffering bounded; discard the oldest chunk on overload."""
+        if self.audio_queue.full():
+            try:
+                self.audio_queue.get_nowait()
+            except asyncio.QueueEmpty:
+                pass
+        try:
+            self.audio_queue.put_nowait(data)
+        except asyncio.QueueFull:
+            pass
 
     def _audio_callback(self, indata, _frames, _time, status):
         if status:
             print(f"Статус аудио: {status}")
         if self.loop and not self.loop.is_closed():
-            self.loop.call_soon_threadsafe(self.audio_queue.put_nowait, bytes(indata))
+            self.loop.call_soon_threadsafe(self._enqueue_audio, bytes(indata))
 
     async def start_recognize(self) -> str:
         self.loop = asyncio.get_running_loop()
@@ -84,14 +96,14 @@ class WakeUpModule:
     ):
         self.model = model if model is not None else _load_vosk_model(model_path)
         self.samplerate = samplerate
-        self.audio_queue = asyncio.Queue()
+        self.audio_queue = asyncio.Queue(maxsize=32)
         self.loop = None 
 
     def _audio_callback(self, indata, _frames, _time, status):
         if status:
             print(f"Статус аудио: {status}", flush=True)
         if self.loop and not self.loop.is_closed():
-            self.loop.call_soon_threadsafe(self.audio_queue.put_nowait, bytes(indata))
+            self.loop.call_soon_threadsafe(self._enqueue_audio, bytes(indata))
 
     async def recognize_wake_up_word(self, word: str) -> bool: 
         self.loop = asyncio.get_running_loop()
