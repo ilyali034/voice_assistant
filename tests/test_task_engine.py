@@ -47,6 +47,28 @@ class TaskExecutionEngineTests(unittest.TestCase):
             self.assertEqual(completed.status, "completed")
             self.assertEqual((Path(directory) / "notes.txt").read_text(), "hello")
 
+    def test_pending_task_and_approval_survive_engine_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace_root = Path(directory) / "workspace"
+            state_path = Path(directory) / "tasks.sqlite3"
+            registry = build_workspace_registry(workspace_root)
+            first = TaskExecutionEngine(registry, persistence_path=state_path)
+            task = first.create_task("persist this task", [{
+                "id": "write",
+                "tool": "workspace.write_file",
+                "arguments": {"path": "persisted.txt", "content": "durable"},
+            }])
+            paused = asyncio.run(first.execute(task.id))
+            self.assertEqual(paused.status, "awaiting_approval")
+
+            restarted = TaskExecutionEngine(registry, persistence_path=state_path)
+            restored = restarted.get_task(task.id)
+            self.assertEqual(restored.status, "awaiting_approval")
+            self.assertEqual(restored.steps[0].status, "awaiting_approval")
+            completed = asyncio.run(restarted.approve(task.id, "write"))
+            self.assertEqual(completed.status, "completed")
+            self.assertEqual((workspace_root / "persisted.txt").read_text(), "durable")
+
     def test_workspace_rejects_path_traversal(self):
         with tempfile.TemporaryDirectory() as directory:
             workspace = Workspace(directory)
