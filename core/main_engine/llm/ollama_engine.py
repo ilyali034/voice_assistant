@@ -235,7 +235,7 @@ class OllamaResponseEngine:
         body = {
             "model": self.model,
             "stream": False,
-            "options": {"temperature": 0.1, "num_ctx": 8192},
+            "options": {"temperature": 0.1, "num_ctx": self.num_ctx},
             "messages": [
                 {
                     "role": "system",
