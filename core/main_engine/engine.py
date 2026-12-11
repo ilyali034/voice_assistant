@@ -1,4 +1,3 @@
-
 import asyncio
 import shutil
 import subprocess
@@ -10,9 +9,8 @@ from urllib.request import Request, urlopen
 
 from .assistant_service import AssistantService
 from .response_engine import ActionEngine, ResponseEngine
-from .llm.ollama_engine import OllamaResponseEngine
 from .database.db_sql import DBManager
-from .voice_engine.voice import VoiceRecognition, VoiceTTSModule, WakeUpModule
+from ..runtime.plan import RuntimeMode, RuntimePlan
 
 AssistantMode = Literal["hybrid", "llm", "actions"]
 
@@ -31,7 +29,12 @@ class HybridResponseEngine:
 
 
 class AssistentEngine:
-    """Coordinate speech input/output and dispatch requests to a chosen engine."""
+    """Application facade that wires independently optional assistant capabilities.
+
+    The legacy constructor remains supported. Passing a RuntimePlan opts into
+    explicit capability loading: Actions runtime does not import or instantiate
+    Ollama, Vosk, or TTS modules.
+    """
 
     def __init__(
         self,
@@ -46,32 +49,68 @@ class AssistentEngine:
         custom_prompt: str | None = None,
         llm_engine: ResponseEngine | None = None,
         action_engine: ActionEngine | None = None,
+        runtime_plan: RuntimePlan | None = None,
     ) -> None:
+        self.runtime_plan = runtime_plan
         self.db = DBManager(Path(__file__).resolve().parents[1] / "chat.db")
-        print("Загружаю модель распознавания речи Vosk...", flush=True)
-        self.voice_r = VoiceRecognition()
-        self.voice_tts = VoiceTTSModule(lang=lang, volume=volume)
-        self.wake_up = WakeUpModule(model=self.voice_r.model)
-        self.llm_engine = llm_engine or OllamaResponseEngine(
-            model=llm_model,
-            base_url=ollama_url,
-            timeout=ollama_timeout,
-            num_ctx=ollama_num_ctx,
-            lang=lang,
-            prompt_preset=prompt_preset,
-            custom_prompt=custom_prompt,
-        )
+        self.voice_enabled = runtime_plan.voice_enabled if runtime_plan else True
+
+        if runtime_plan is not None:
+            mode_by_runtime = {
+                RuntimeMode.ACTIONS: "actions",
+                RuntimeMode.CLOUD: "llm",
+                RuntimeMode.LOCAL: "llm",
+                RuntimeMode.HYBRID: "hybrid",
+            }
+            if runtime_plan.mode not in mode_by_runtime:
+                raise ValueError("Server runtime plans must use the headless server factory")
+            assistant_mode = mode_by_runtime[runtime_plan.mode]
+
+        self.voice_r = None
+        self.voice_tts = None
+        self.wake_up = None
+        if self.voice_enabled:
+            # Audio dependencies and Vosk model are imported only when voice is selected.
+            from .voice_engine.voice import VoiceRecognition, VoiceTTSModule, WakeUpModule
+
+            print("Загружаю модель распознавания речи Vosk...", flush=True)
+            self.voice_r = VoiceRecognition()
+            self.voice_tts = VoiceTTSModule(lang=lang, volume=volume)
+            self.wake_up = WakeUpModule(model=self.voice_r.model)
+
         self.action_engine = action_engine or ActionEngine()
-        self.hybrid_engine = HybridResponseEngine(self.llm_engine, self.action_engine)
+        self.llm_engine = llm_engine
+        should_create_default_llm = runtime_plan is None or runtime_plan.local_inference_enabled
+        if self.llm_engine is None and should_create_default_llm:
+            from .llm.ollama_engine import OllamaResponseEngine
+
+            self.llm_engine = OllamaResponseEngine(
+                model=llm_model,
+                base_url=ollama_url,
+                timeout=ollama_timeout,
+                num_ctx=ollama_num_ctx,
+                lang=lang,
+                prompt_preset=prompt_preset,
+                custom_prompt=custom_prompt,
+            )
+        if runtime_plan is not None and runtime_plan.cloud_inference_enabled and self.llm_engine is None:
+            raise ValueError("Cloud runtime requires an injected cloud LLM engine")
+
         self.response_engines: dict[str, ResponseEngine] = {
-            "llm": self.llm_engine,
             "actions": self.action_engine,
-            "hybrid": self.hybrid_engine,
         }
-        self.service = AssistantService(self.response_engines)
+        if self.llm_engine is not None:
+            self.response_engines["llm"] = self.llm_engine
+            self.response_engines["hybrid"] = HybridResponseEngine(
+                self.llm_engine, self.action_engine
+            )
+
+        self.service = AssistantService(
+            self.response_engines,
+            assistant_mode=assistant_mode,
+        )
         self._ollama_server_process: subprocess.Popen[str] | None = None
         self._started = False
-        self.select_mode(assistant_mode)
 
     @property
     def assistant_mode(self) -> str:
@@ -80,7 +119,7 @@ class AssistentEngine:
 
     @assistant_mode.setter
     def assistant_mode(self, mode: AssistantMode) -> None:
-        self.service.select_mode(mode)
+        self.select_mode(mode)
 
     @property
     def available_prompt_presets(self) -> tuple[str, ...]:
@@ -88,18 +127,19 @@ class AssistentEngine:
         return self._get_ollama_engine().prompt_manager.available_presets
 
     def select_prompt_preset(self, preset: str) -> None:
-        """Select a built-in LLM prompt preset and clear any custom prompt."""
         self._get_ollama_engine().prompt_manager.select_preset(preset)
 
     def set_custom_prompt(self, prompt: str) -> None:
-        """Set the system prompt written by the user for the Ollama engine."""
         self._get_ollama_engine().prompt_manager.set_custom_prompt(prompt)
 
     def clear_custom_prompt(self) -> None:
-        """Clear the custom prompt and restore the selected built-in preset."""
         self._get_ollama_engine().prompt_manager.clear_custom_prompt()
 
-    def _get_ollama_engine(self) -> OllamaResponseEngine:
+    def _get_ollama_engine(self):
+        if self.llm_engine is None:
+            raise RuntimeError("This runtime does not include an LLM engine.")
+        from .llm.ollama_engine import OllamaResponseEngine
+
         if not isinstance(self.llm_engine, OllamaResponseEngine):
             raise RuntimeError(
                 "Prompt settings are available only with OllamaResponseEngine."
@@ -107,7 +147,7 @@ class AssistentEngine:
         return self.llm_engine
 
     def select_mode(self, mode: AssistantMode) -> None:
-        """Select hybrid routing, LLM-only, or actions-only mode."""
+        """Select an available mode and manage only the configured local runtime."""
         self.service.select_mode(mode)
         if not self._started:
             return
@@ -118,8 +158,10 @@ class AssistentEngine:
 
     def _should_manage_ollama(self, mode: str | None = None) -> bool:
         selected_mode = mode or self.service.assistant_mode
-        if selected_mode not in {"hybrid", "llm"}:
+        if selected_mode not in {"hybrid", "llm"} or self.llm_engine is None:
             return False
+        from .llm.ollama_engine import OllamaResponseEngine
+
         if not isinstance(self.llm_engine, OllamaResponseEngine) and getattr(self.llm_engine, "provider", None) != "ollama":
             return False
         parsed_url = self.llm_engine.base_url.lower()
@@ -164,21 +206,17 @@ class AssistentEngine:
                 text=True,
                 check=False,
             )
-        except OSError as exc:  # pragma: no cover - Windows-specific process error
+        except OSError as exc:
             raise RuntimeError("Could not query the installed Ollama models.") from exc
 
         installed = set()
         if result.returncode == 0:
             for line in (result.stdout or "").splitlines()[1:]:
                 parts = line.split()
-                if not parts:
-                    continue
-                model = parts[0].strip()
-                if model:
-                    installed.add(model)
+                if parts:
+                    installed.add(parts[0].strip())
 
-        normalized = {name for name in installed if name}
-        if any(model_name == name or name.startswith(f"{model_name}:") for name in normalized):
+        if any(model_name == name or name.startswith(f"{model_name}:") for name in installed):
             return
 
         print(f"Скачиваю модель Ollama «{model_name}»...", flush=True)
@@ -222,7 +260,7 @@ class AssistentEngine:
                 process.kill()
 
     async def start(self) -> None:
-        """Initialize local persistence before accepting assistant requests."""
+        """Initialize persistence and only the runtime components selected."""
         if self._started:
             return
         print("Подключаю локальную базу данных...", flush=True)
@@ -239,13 +277,14 @@ class AssistentEngine:
             await asyncio.to_thread(self._ensure_ollama_server_running)
 
     async def stop(self) -> None:
-        """Close local persistence resources."""
         if self._started:
             await self.db.disconnect()
             self._started = False
         self._stop_ollama_server()
 
     async def start_assistent(self, wake_word: str = "ассистент") -> None:
+        if not self.voice_enabled or self.wake_up is None or self.voice_r is None:
+            raise RuntimeError("Voice capability is not enabled in the selected runtime.")
         if not self._started:
             await self.start()
 
