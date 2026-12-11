@@ -126,7 +126,7 @@ class AssistantController:
             return
         body = json.dumps({
             "model": model, "prompt": "", "stream": False, "keep_alive": "30m",
-            "options": {"num_ctx": 8192},  
+            "options": {"num_ctx": getattr(llm, "num_ctx", 4096)},
         }).encode()
         request = Request(f"{base_url}/api/generate", data=body,
                           headers={"Content-Type": "application/json"}, method="POST")
