@@ -97,7 +97,7 @@ def _ring(p: QPainter, c: QPointF, r: float, k: float, color: str,
 
 class Orb(QWidget):
 
-    def __init__() -> None:
+    def __init__(self) -> None:
         super().__init__()
         self.state = "idle"
         self._t0 = time.monotonic()
