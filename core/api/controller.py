@@ -1,4 +1,3 @@
-
 import asyncio
 import json
 import logging
@@ -24,7 +23,7 @@ class AssistantController:
     def __init__(self, engine_factory: Callable[[dict], Any], settings: dict | None = None) -> None:
         self._factory = engine_factory
         self.settings: dict[str, Any] = {
-            "mode": "hybrid", "model": "llama3.2", "provider": "ollama", "base_url": "", "timeout": 120.0, "lang": "ru", "wake": "ассистент", "tts": True,
+            "mode": "hybrid", "model": "llama3.2", "provider": "ollama", "base_url": "", "timeout": 120.0, "lang": "ru", "wake": "ассистент", "tts": True, "performance_profile": "balanced",
             **(settings or {}),
         }
         self.engine: Any = None
@@ -268,6 +267,7 @@ class AssistantController:
             reload_required = (
                 new["lang"] != old["lang"]
                 or new["mode"] != old["mode"]
+                or new.get("performance_profile") != old.get("performance_profile")
                 or provider_changed
             )
             self.settings = new

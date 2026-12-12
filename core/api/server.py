@@ -43,7 +43,16 @@ class TextEngine:
 
 
 def _full_engine(cfg: dict):
-    from ..main_engine.engine import AssistentEngine  
+    from ..main_engine.engine import AssistentEngine
+    from ..runtime.plan import RuntimePlan
+
+    if cfg.get("performance_profile") == "low-resource":
+        return AssistentEngine(
+            lang=cfg["lang"],
+            assistant_mode="actions",
+            llm_model=cfg["model"],
+            runtime_plan=RuntimePlan.low_resource(),
+        )
 
     return AssistentEngine(
         lang=cfg["lang"],
@@ -73,6 +82,7 @@ def create_server_app(api_key: str | None = None) -> FastAPI:
             "timeout": float(os.environ.get("ASSISTANT_LLM_TIMEOUT_S", "120")),
             "lang": lang,
             "wake": os.environ.get("ASSISTANT_WAKE", DEFAULT_WAKE.get(lang, "ассистент")),
+            "performance_profile": os.environ.get("ASSISTANT_PROFILE", "balanced"),
             **load_llm_routing_config(),
         },
     )

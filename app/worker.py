@@ -1,5 +1,3 @@
-
-
 import asyncio
 import json
 import os
@@ -15,7 +13,7 @@ STATE_KEYS = {
     "think": "st_think", "speak": "st_speak", "loading": "st_loading",
 }
 ERR_KEYS = {"answer": "err_answer", "voice": "err_voice", "tts": "err_tts", "stopped": "err_stopped"}
-SYNC_KEYS = ("mode", "lang", "wake", "tts")
+SYNC_KEYS = ("mode", "lang", "wake", "tts", "performance_profile")
 
 
 class Worker(QThread):

@@ -17,6 +17,11 @@ class RuntimeMode(StrEnum):
     SERVER = "server"
 
 
+class RuntimeProfile(StrEnum):
+    LOW_RESOURCE = "low-resource"
+    BALANCED = "balanced"
+
+
 @dataclass(frozen=True, slots=True)
 class RuntimePlan:
     mode: RuntimeMode
@@ -73,6 +78,18 @@ class RuntimePlan:
             semantic_search_enabled=semantic_search_enabled,
             docker_enabled=docker_enabled,
         )
+
+    @classmethod
+    def for_profile(cls, profile: RuntimeProfile | str) -> "RuntimePlan":
+        profile = RuntimeProfile(profile)
+        if profile is RuntimeProfile.LOW_RESOURCE:
+            return cls.for_mode(RuntimeMode.ACTIONS, voice_enabled=True)
+        return cls.for_mode(RuntimeMode.HYBRID, voice_enabled=True)
+
+    @classmethod
+    def low_resource(cls) -> "RuntimePlan":
+        """Create the safe preset for low-RAM/low-core devices."""
+        return cls.for_profile(RuntimeProfile.LOW_RESOURCE)
 
     @property
     def local_inference_enabled(self) -> bool:

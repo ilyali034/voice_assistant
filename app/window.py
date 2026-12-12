@@ -1,4 +1,3 @@
-
 import math
 import time
 from datetime import datetime
@@ -98,7 +97,7 @@ def _ring(p: QPainter, c: QPointF, r: float, k: float, color: str,
 
 class Orb(QWidget):
 
-    def __init__(self) -> None:
+    def __init__() -> None:
         super().__init__()
         self.state = "idle"
         self._t0 = time.monotonic()
@@ -335,6 +334,15 @@ class SettingsDialog(QDialog):
         bb.rejected.connect(self.reject)
         form.addRow(bb)
 
+        self.performance_profile = QComboBox()
+        self.performance_profile.addItem(tr("profile_balanced"), "balanced")
+        self.performance_profile.addItem(tr("profile_low_resource"), "low-resource")
+        self.performance_profile.setCurrentIndex(
+            self.performance_profile.findData(cfg.get("performance_profile", "balanced"))
+        )
+        self.performance_profile.currentIndexChanged.connect(self._apply_performance_profile)
+        form.addRow(tr("s_profile"), self.performance_profile)
+
     def _accept_and_test(self) -> None:
         self.test_after_save = True
         self.accept()
@@ -359,7 +367,16 @@ class SettingsDialog(QDialog):
             "profile_id": self.profile_id.text().strip().lower() or "default",
             "mode": self.mode.currentText(),
             "tts": self.tts.isChecked(),
+            "performance_profile": self.performance_profile.currentData(),
         }
+
+    def _apply_performance_profile(self) -> None:
+        if self.performance_profile.currentData() == "low-resource":
+            self.mode.setCurrentText("actions")
+            self.tts.setChecked(True)
+        else:
+            self.mode.setCurrentText("hybrid")
+            self.tts.setChecked(True)
 
 
 class MainWindow(QMainWindow):
@@ -383,6 +400,7 @@ class MainWindow(QMainWindow):
             "profile_id": str(self.qs.value("profile_id", "default")),
             "mode": str(self.qs.value("mode", "hybrid")),
             "tts": self.qs.value("tts", True, type=bool),
+            "performance_profile": str(self.qs.value("performance_profile", "balanced")),
         }
 
         screen = QApplication.primaryScreen().availableGeometry()

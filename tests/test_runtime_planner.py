@@ -63,6 +63,15 @@ class RuntimePlanTests(unittest.TestCase):
         self.assertTrue(assessment.hybrid_recommended)
         self.assertEqual(recommendation.mode, RuntimeMode.HYBRID)
 
+    def test_named_low_resource_profile_disables_optional_capabilities(self):
+        plan = RuntimePlan.low_resource()
+
+        self.assertEqual(plan.mode, RuntimeMode.ACTIONS)
+        self.assertTrue(plan.actions_enabled)
+        self.assertTrue(plan.voice_enabled)
+        self.assertFalse(plan.semantic_search_enabled)
+        self.assertFalse(plan.local_inference_enabled)
+
 
 if __name__ == "__main__":
     unittest.main()

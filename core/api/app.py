@@ -1,4 +1,3 @@
-
 import asyncio
 import hmac
 import json
@@ -45,6 +44,7 @@ class SettingsPatch(BaseModel):
     lang: Literal["ru", "en"] | None = None
     wake: str | None = Field(default=None, min_length=1, max_length=40)
     tts: bool | None = None
+    performance_profile: Literal["balanced", "low-resource"] | None = None
 
 
 class ListenRequest(BaseModel):

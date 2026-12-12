@@ -1,4 +1,3 @@
-
 LANGS = {"ru": "Русский", "en": "English"}
 
 DEFAULTS = {
@@ -74,6 +73,9 @@ STR = {
         "err_answer": "Не удалось получить ответ: {}",
         "err_tts": "Ошибка озвучивания: {}",
         "err_generic": "{}",
+        "s_profile": "Профиль производительности",
+        "profile_balanced": "Сбалансированный",
+        "profile_low_resource": "Слабый ноутбук — экономичный",
     },
     "en": {
         "title": "Voice Assistant",
@@ -142,6 +144,9 @@ STR = {
         "err_answer": "Could not get a reply: {}",
         "err_tts": "Speech output error: {}",
         "err_generic": "{}",
+        "s_profile": "Performance profile",
+        "profile_balanced": "Balanced",
+        "profile_low_resource": "Weak laptop — low resource",
     },
 }
 

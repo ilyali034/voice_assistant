@@ -6,7 +6,7 @@ PyTorch, audio backends, or desktop UI dependencies.
 
 from .capabilities import CapabilityAnalyzer, HardwareAssessment, HardwareTier
 from .hardware import HardwareDetector, HardwareSnapshot
-from .plan import RuntimeMode, RuntimePlan
+from .plan import RuntimeMode, RuntimePlan, RuntimeProfile
 from .selector import RuntimeSelector
 
 __all__ = [
@@ -17,5 +17,6 @@ __all__ = [
     "HardwareTier",
     "RuntimeMode",
     "RuntimePlan",
+    "RuntimeProfile",
     "RuntimeSelector",
 ]

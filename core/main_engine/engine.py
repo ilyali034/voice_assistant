@@ -65,6 +65,8 @@ class AssistentEngine:
             if runtime_plan.mode not in mode_by_runtime:
                 raise ValueError("Server runtime plans must use the headless server factory")
             assistant_mode = mode_by_runtime[runtime_plan.mode]
+            if runtime_plan.mode is RuntimeMode.ACTIONS:
+                llm_engine = None
 
         self.voice_r = None
         self.voice_tts = None
