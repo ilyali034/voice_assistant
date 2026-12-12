@@ -695,6 +695,7 @@ class MainWindow(QMainWindow):
         for k, v in self.cfg.items():
             self.qs.setValue(k, v)
         self.b_tts.setChecked(self.cfg["tts"])
+        self.worker.submit("cfg", dict(self.cfg))
         if self.cfg["lang"] != old_lang:
             set_lang(self.cfg["lang"])
             self.retranslate()
@@ -897,16 +898,17 @@ class MainWindow(QMainWindow):
             self.qs.setValue(k, v)
         self.b_tts.setChecked(self.cfg["tts"])
         self.worker.submit("cfg", dict(self.cfg))
-        llm_patch = {
-            "provider": self.cfg["provider"],
-            "model": self.cfg["model"],
-            "base_url": self.cfg["base_url"],
-            "profile_id": self.cfg.get("profile_id", "default"),
-        }
-        if api_key:
-            llm_patch["api_key"] = api_key
-        llm_patch["test_connection"] = dlg.test_after_save
-        self.worker.submit("llm", llm_patch) 
+        if self.cfg.get("performance_profile") != "low-resource":
+            llm_patch = {
+                "provider": self.cfg["provider"],
+                "model": self.cfg["model"],
+                "base_url": self.cfg["base_url"],
+                "profile_id": self.cfg.get("profile_id", "default"),
+            }
+            if api_key:
+                llm_patch["api_key"] = api_key
+            llm_patch["test_connection"] = dlg.test_after_save
+            self.worker.submit("llm", llm_patch)
         if old["lang"] != self.cfg["lang"]:
             set_lang(self.cfg["lang"])
             self.retranslate()

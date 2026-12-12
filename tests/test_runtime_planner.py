@@ -71,6 +71,7 @@ class RuntimePlanTests(unittest.TestCase):
         self.assertTrue(plan.voice_enabled)
         self.assertFalse(plan.semantic_search_enabled)
         self.assertFalse(plan.local_inference_enabled)
+        self.assertFalse(plan.docker_enabled)
 
 
 if __name__ == "__main__":
