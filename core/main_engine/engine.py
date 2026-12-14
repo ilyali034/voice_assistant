@@ -8,11 +8,12 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 from .assistant_service import AssistantService
+from .agent_memory import AgentMemoryResponseEngine, AgentMemoryStore
 from .response_engine import ActionEngine, ResponseEngine
 from .database.db_sql import DBManager
 from ..runtime.plan import RuntimeMode, RuntimePlan
 
-AssistantMode = Literal["hybrid", "llm", "actions"]
+AssistantMode = Literal["hybrid", "llm", "actions", "agent_memory"]
 
 
 class HybridResponseEngine:
@@ -50,6 +51,7 @@ class AssistentEngine:
         llm_engine: ResponseEngine | None = None,
         action_engine: ActionEngine | None = None,
         runtime_plan: RuntimePlan | None = None,
+        agent_memory_settings: dict | None = None,
     ) -> None:
         self.runtime_plan = runtime_plan
         self.db = DBManager(Path(__file__).resolve().parents[1] / "chat.db")
@@ -101,11 +103,28 @@ class AssistentEngine:
         self.response_engines: dict[str, ResponseEngine] = {
             "actions": self.action_engine,
         }
+        self.agent_memory_engine = None
         if self.llm_engine is not None:
             self.response_engines["llm"] = self.llm_engine
             self.response_engines["hybrid"] = HybridResponseEngine(
                 self.llm_engine, self.action_engine
             )
+            memory_settings = agent_memory_settings or {}
+            self.agent_memory_engine = AgentMemoryResponseEngine(
+                self.llm_engine,
+                AgentMemoryStore(
+                    document_path=memory_settings.get("document_path"),
+                    qdrant_path=memory_settings.get("qdrant_path"),
+                    qdrant_url=memory_settings.get("qdrant_url"),
+                    qdrant_api_key=memory_settings.get("qdrant_api_key"),
+                    collection=memory_settings.get("collection", "agent_memory"),
+                    embedding_url=memory_settings.get("embedding_url"),
+                    embedding_model=memory_settings.get("embedding_model"),
+                    embedding_timeout=float(memory_settings.get("embedding_timeout", 60.0)),
+                    user_id=memory_settings.get("user_id", "default"),
+                ),
+            )
+            self.response_engines["agent_memory"] = self.agent_memory_engine
 
         self.service = AssistantService(
             self.response_engines,
@@ -153,14 +172,14 @@ class AssistentEngine:
         self.service.select_mode(mode)
         if not self._started:
             return
-        if mode in {"hybrid", "llm"}:
+        if mode in {"hybrid", "llm", "agent_memory"}:
             self._ensure_ollama_server_running()
         else:
             self._stop_ollama_server()
 
     def _should_manage_ollama(self, mode: str | None = None) -> bool:
         selected_mode = mode or self.service.assistant_mode
-        if selected_mode not in {"hybrid", "llm"} or self.llm_engine is None:
+        if selected_mode not in {"hybrid", "llm", "agent_memory"} or self.llm_engine is None:
             return False
         from .llm.ollama_engine import OllamaResponseEngine
 
@@ -277,8 +296,15 @@ class AssistentEngine:
         if self._should_manage_ollama():
             print("Запускаю Ollama и проверяю модель...", flush=True)
             await asyncio.to_thread(self._ensure_ollama_server_running)
+        if (
+            self.agent_memory_engine is not None
+            and self.service.assistant_mode == "agent_memory"
+        ):
+            await self.agent_memory_engine.start()
 
     async def stop(self) -> None:
+        if self.agent_memory_engine is not None and self.agent_memory_engine.memory._started:
+            await self.agent_memory_engine.stop()
         if self._started:
             await self.db.disconnect()
             self._started = False

@@ -9,3 +9,4 @@ httpx
 keyring
 numpy
 aiosqlite
+qdrant-client

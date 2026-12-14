@@ -39,7 +39,7 @@ class AssistantResponse(BaseModel):
 
 
 class SettingsPatch(BaseModel):
-    mode: Literal["hybrid", "llm", "actions"] | None = None
+    mode: Literal["hybrid", "llm", "actions", "agent_memory"] | None = None
     model: str | None = Field(default=None, min_length=1, max_length=100)
     lang: Literal["ru", "en"] | None = None
     wake: str | None = Field(default=None, min_length=1, max_length=40)

@@ -10,7 +10,7 @@ def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run the local voice assistant")
     parser.add_argument(
         "--mode",
-        choices=("hybrid", "llm", "actions"),
+        choices=("hybrid", "llm", "actions", "agent_memory"),
         default="hybrid",
         help="hybrid uses actions for known commands and Ollama for other questions",
     )

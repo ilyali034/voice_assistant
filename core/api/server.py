@@ -5,7 +5,7 @@ ASSISTANT_API_KEY   required
 ASSISTANT_HOST      defaults to 127.0.0.1
 ASSISTANT_PORT      defaults to 8765
 ASSISTANT_VOICE     1 (default) — full engine with microphone and voice output; 0 — text-only
-ASSISTANT_MODE      hybrid | llm | actions (defaults to 'hybrid', or 'llm' if voice is disabled)
+ASSISTANT_MODE      hybrid | llm | actions | agent_memory (defaults to 'hybrid', or 'llm' if voice is disabled)
 ASSISTANT_MODEL     Ollama model; defaults to 'llama3.2'
 ASSISTANT_LANGUAGE  ru | en
 OLLAMA_BASE_URL, OLLAMA_TIMEOUT_S
@@ -19,6 +19,7 @@ import uvicorn
 from fastapi import FastAPI
 
 from ..main_engine.assistant_service import AssistantService
+from ..main_engine.agent_memory import AgentMemoryResponseEngine, AgentMemoryStore
 from ..main_engine.llm.router import RoutedResponseEngine
 from ..main_engine.llm.provider_config import load_llm_routing_config
 from .app import create_app
@@ -30,16 +31,22 @@ class TextEngine:
 
     def __init__(self, cfg: dict) -> None:
         self.llm_engine = RoutedResponseEngine(cfg)
-        self.service = AssistantService({"llm": self.llm_engine}, assistant_mode="llm")
+        self.memory_engine = AgentMemoryResponseEngine(self.llm_engine, AgentMemoryStore())
+        self.service = AssistantService(
+            {"llm": self.llm_engine, "agent_memory": self.memory_engine},
+            assistant_mode=cfg.get("mode", "llm"),
+        )
 
     def select_mode(self, mode: str) -> None:
         self.service.select_mode(mode)
 
     async def start(self) -> None:
-        return None
+        if self.service.assistant_mode == "agent_memory":
+            await self.memory_engine.start()
 
     async def stop(self) -> None:
-        return None
+        if self.memory_engine.memory._started:
+            await self.memory_engine.stop()
 
 
 def _full_engine(cfg: dict):
