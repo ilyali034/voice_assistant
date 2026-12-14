@@ -120,7 +120,7 @@ class AssistentEngine:
                     collection=memory_settings.get("collection", "agent_memory"),
                     embedding_url=memory_settings.get("embedding_url"),
                     embedding_model=memory_settings.get("embedding_model"),
-                    embedding_timeout=float(memory_settings.get("embedding_timeout", 60.0)),
+                    embedding_timeout=float(memory_settings.get("embedding_timeout", 8.0)),
                     user_id=memory_settings.get("user_id", "default"),
                 ),
             )

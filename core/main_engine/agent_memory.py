@@ -28,7 +28,7 @@ class AgentMemoryStore:
         collection: str = "agent_memory",
         embedding_url: str | None = None,
         embedding_model: str | None = None,
-        embedding_timeout: float = 60.0,
+        embedding_timeout: float = 8.0,
         user_id: str = "default",
     ) -> None:
         data_dir = Path(__file__).resolve().parents[1] / "data"
@@ -262,9 +262,16 @@ class AgentMemoryStore:
         return document_id
 
     async def retrieve(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
+        connection = self._require_connection()
+        async with connection.execute(
+            "SELECT 1 FROM agent_memory_documents WHERE user_id = ? LIMIT 1",
+            (self.user_id,),
+        ) as cursor:
+            if await cursor.fetchone() is None:
+                return []
+
         from qdrant_client import models
 
-        connection = self._require_connection()
         vector = await self._embed(query)
         await self._ensure_collection(len(vector))
         client = await self._get_vector_client()

@@ -1,7 +1,9 @@
 import unittest
+import tempfile
+from pathlib import Path
 from unittest.mock import AsyncMock
 
-from core.main_engine.agent_memory import AgentMemoryResponseEngine
+from core.main_engine.agent_memory import AgentMemoryResponseEngine, AgentMemoryStore
 
 
 class AgentMemoryResponseEngineTests(unittest.IsolatedAsyncioTestCase):
@@ -34,6 +36,16 @@ class AgentMemoryResponseEngineTests(unittest.IsolatedAsyncioTestCase):
         await engine.handle("Hello")
 
         llm.handle.assert_awaited_once_with("Hello", web_search=False)
+
+    async def test_empty_document_store_skips_embedding_and_qdrant(self):
+        with tempfile.TemporaryDirectory() as directory:
+            memory = AgentMemoryStore(document_path=Path(directory) / "memory.sqlite3")
+            await memory.start()
+            try:
+                self.assertEqual(await memory.retrieve("first request"), [])
+                self.assertIsNone(memory._vector_client)
+            finally:
+                await memory.stop()
 
 
 if __name__ == "__main__":
