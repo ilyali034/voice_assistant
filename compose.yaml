@@ -26,8 +26,10 @@ services:
       OLLAMA_HOST: http://ollama:11434
       ASSISTANT_MODEL: ${ASSISTANT_MODEL:-llama3.2}
       ASSISTANT_LLM_PROVIDER: ${ASSISTANT_LLM_PROVIDER:-ollama}
+      ASSISTANT_MODE: ${ASSISTANT_MODE:-llm}
+      AGENT_MEMORY_EMBEDDING_MODEL: ${AGENT_MEMORY_EMBEDDING_MODEL:-nomic-embed-text}
     entrypoint: ["/bin/sh", "-c"]
-    command: ['if [ "$$ASSISTANT_LLM_PROVIDER" = "ollama" ]; then ollama pull "$$ASSISTANT_MODEL"; else echo "Skipping Ollama model download for cloud provider"; fi']
+    command: ['if [ "$$ASSISTANT_LLM_PROVIDER" = "ollama" ]; then ollama pull "$$ASSISTANT_MODEL" || exit $$?; else echo "Skipping Ollama model download for cloud provider"; fi; if [ "$$ASSISTANT_MODE" = "agent_memory" ]; then ollama pull "$$AGENT_MEMORY_EMBEDDING_MODEL" || exit $$?; fi']
     restart: "no"
 
   assistant-api:
@@ -44,7 +46,7 @@ services:
       ASSISTANT_HOST: 0.0.0.0
       ASSISTANT_PORT: 8765
       ASSISTANT_VOICE: "0"
-      ASSISTANT_MODE: llm
+      ASSISTANT_MODE: ${ASSISTANT_MODE:-llm}
       ASSISTANT_MODEL: ${ASSISTANT_MODEL:-llama3.2}
       ASSISTANT_LLM_PROVIDER: ${ASSISTANT_LLM_PROVIDER:-ollama}
       ASSISTANT_LLM_BASE_URL: ${ASSISTANT_LLM_BASE_URL:-}
@@ -52,6 +54,11 @@ services:
       ASSISTANT_LLM_TIMEOUT_S: ${ASSISTANT_LLM_TIMEOUT_S:-120}
       ASSISTANT_LANGUAGE: ${ASSISTANT_LANGUAGE:-ru}
       OLLAMA_BASE_URL: http://ollama:11434
+      AGENT_MEMORY_EMBEDDING_URL: ${AGENT_MEMORY_EMBEDDING_URL:-http://ollama:11434}
+      AGENT_MEMORY_EMBEDDING_MODEL: ${AGENT_MEMORY_EMBEDDING_MODEL:-nomic-embed-text}
+      AGENT_MEMORY_USER_ID: ${AGENT_MEMORY_USER_ID:-default}
+      AGENT_MEMORY_QDRANT_URL: ${AGENT_MEMORY_QDRANT_URL:-}
+      AGENT_MEMORY_QDRANT_API_KEY: ${AGENT_MEMORY_QDRANT_API_KEY:-}
       OLLAMA_TIMEOUT_S: ${OLLAMA_TIMEOUT_S:-180}
       ASSISTANT_HOST_AGENT_URL: ${ASSISTANT_HOST_AGENT_URL:-http://host.docker.internal:8766}
       ASSISTANT_HOST_AGENT_TOKEN: ${ASSISTANT_HOST_AGENT_TOKEN:-}
@@ -60,6 +67,8 @@ services:
       - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:${ASSISTANT_PORT:-8765}:8765"
+    volumes:
+      - assistant_data:/app/core/data
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/health', timeout=3).read()"]
       interval: 20s
@@ -74,3 +83,4 @@ services:
 
 volumes:
   ollama_data:
+  assistant_data:

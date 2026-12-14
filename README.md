@@ -32,6 +32,7 @@ Voice Assistant is a self-hostable assistant built around a local language model
 | Process management | psutil | Only configured processes; confirmation can be enabled |
 | Safe shell commands | ActionEngine | Exact allowlist; no arbitrary shell execution |
 | Conversation history | SQLite | Used by the full local engine |
+| Agent memory mode | SQLite + Qdrant | Stores exchanges as documents and recalls relevant ones by vector similarity |
 
 > **Execution boundary:** the Docker deployment described below is a headless, text-only backend. It can chat through Ollama and expose the API, but a container cannot directly control Windows applications, the host microphone or the host speakers. For desktop actions and voice on Windows, run the full backend natively and keep Ollama in Docker (instructions below). This separation is intentional; it avoids pretending that a Linux container can operate the Windows desktop.
 
@@ -242,6 +243,17 @@ If the assistant must open Windows applications, listen to the Windows microphon
    ```
 
 The native backend owns the microphone, speaker, Windows process table and application launcher. The Ollama model stays in its Docker volume.
+
+## Agent memory mode
+
+Select `agent_memory` as `ASSISTANT_MODE` (or use `--mode agent_memory` for the native CLI). It wraps the selected LLM: before each turn it retrieves up to five semantically similar memory documents, then stores the completed user/assistant exchange.
+
+- **Document store:** SQLite at `core/data/agent_memory.sqlite3` by default.
+- **Vector store:** embedded Qdrant at `core/data/qdrant` by default. Set `AGENT_MEMORY_QDRANT_URL` (and optionally `AGENT_MEMORY_QDRANT_API_KEY`) to use a Qdrant server instead.
+- **Embeddings:** Ollama's embedding API. Install the default model with `ollama pull nomic-embed-text`; change it with `AGENT_MEMORY_EMBEDDING_MODEL`. Set `AGENT_MEMORY_EMBEDDING_URL` if the Ollama embedding endpoint is not at `OLLAMA_BASE_URL`.
+- `AGENT_MEMORY_DOCUMENT_DB` and `AGENT_MEMORY_QDRANT_PATH` can override local storage locations. Memory is scoped to `AGENT_MEMORY_USER_ID` (defaults to `default`).
+
+For Docker, set `ASSISTANT_MODE=agent_memory` in `.env`, then run `docker compose up -d --build`. The Compose deployment downloads the configured embedding model and persists memory documents and the local vector index in the `assistant_data` volume.
 
 ## Available desktop actions
 
